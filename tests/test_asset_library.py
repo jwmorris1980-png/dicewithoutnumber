@@ -1,148 +1,205 @@
-import asyncio
-import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
-import discord
+import pytest
 
-from cogs.asset_library import AssetLibraryCog
-from services.image_catalog_service import ImageCatalogService, _google_map_candidate
+from cogs.asset_library import AssetLibraryCog, MapEditorLaunchButton, OriginalMapCopyButton, MapFeedbackView, _plain_image_request, _plain_visual_request
+from services.image_catalog_service import _openverse_image_candidate, _serpapi_image_candidate
 
 
-def test_explicit_builtin_map_shows_generated_map():
-    sent = []
+def test_plain_picture_request_needs_no_command_or_bot_mention():
+    assert _plain_image_request("show me a picture of a cat") == "a cat"
 
-    async def send(*args, **kwargs):
-        sent.append((args, kwargs))
 
+def test_plain_photo_request_accepts_polite_wording():
+    assert _plain_image_request("Could you send me a photo of a lunar base?") == "a lunar base"
+
+
+def test_rpg_dungeon_picture_routes_to_map_search_not_generic_images():
+    assert _plain_visual_request("Show me a picture of a RPG dungeon") == ("map", "a RPG dungeon")
+
+
+def test_generic_cat_picture_stays_on_the_generic_image_path():
+    assert _plain_visual_request("show me a picture of a cat") == ("image", "a cat")
+
+
+def test_openverse_fallback_only_accepts_displayable_openly_licensed_images():
+    result = _openverse_image_candidate([
+        {"url": "https://example.com/no-license.jpg", "license": ""},
+        {
+            "title": "A cat",
+            "url": "https://example.com/cat.jpg",
+            "license": "by",
+            "foreign_landing_url": "https://example.com/cat",
+        },
+    ])
+
+    assert result == {
+        "name": "A cat",
+        "image_url": "https://example.com/cat.jpg",
+        "source_page": "https://example.com/cat",
+        "provider": "Openverse",
+    }
+
+
+def test_serpapi_map_candidate_uses_google_image_and_source_page():
+    result = _serpapi_image_candidate([{
+        "title": "RPG dungeon map", "original": "https://example.com/dungeon.jpg",
+        "thumbnail": "https://example.com/dungeon-thumb.jpg", "link": "https://example.com/dungeon",
+        "source": "Example Maps",
+    }], map_result=True)
+
+    assert result["url"] == "https://example.com/dungeon.jpg"
+    assert result["source_page"] == "https://example.com/dungeon"
+
+
+def test_serpapi_map_candidate_skips_music_and_video_thumbnails():
+    result = _serpapi_image_candidate([
+        {
+            "title": "Magical RPG Music & Enchanting Forest Music - Map",
+            "original": "https://i.ytimg.com/music.jpg",
+            "link": "https://youtube.com/watch?v=bad",
+            "source": "YouTube",
+        },
+        {
+            "title": "Forest Clearing Battle Map for VTT",
+            "original": "https://example.com/forest-battlemap.jpg",
+            "link": "https://example.com/forest-map",
+            "source": "Example Maps",
+        },
+    ], map_result=True, query="map rpg forest")
+
+    assert result["name"] == "Forest Clearing Battle Map for VTT"
+    assert result["url"] == "https://example.com/forest-battlemap.jpg"
+
+
+def test_serpapi_map_candidate_skips_scenic_art_for_a_top_down_battlemap():
+    result = _serpapi_image_candidate([
+        {
+            "title": "Elven Forest | Animated D&D VTT Digital Fantasy Art Background",
+            "original": "https://example.com/animated-forest.gif",
+            "link": "https://example.com/animated-forest",
+            "source": "Fantasy Art",
+        },
+        {
+            "title": "Top Down Forest Battlemap for VTT",
+            "original": "https://example.com/top-down-forest.jpg",
+            "link": "https://example.com/top-down-forest",
+            "source": "Battlemap Maker",
+        },
+    ], map_result=True, query="map of an rpg forest")
+
+    assert result["name"] == "Top Down Forest Battlemap for VTT"
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+@pytest.mark.anyio
+async def test_plain_forest_request_prefers_verified_battlemap(tmp_path, monkeypatch):
+    bot = SimpleNamespace()
+    cog = AssetLibraryCog(bot)
+    monkeypatch.setattr(cog, "FEEDBACK_FILE", tmp_path / "feedback.json")
+    target = SimpleNamespace(send=AsyncMock(), guild=None)
+    actor = SimpleNamespace(id=42)
+
+    await cog._search_and_send(target, "map", "of a forest", actor=actor)
+
+    kwargs = target.send.await_args.kwargs
+    assert "embed" in kwargs
+    assert "forest" in (kwargs["embed"].description or "").lower() or "forest" in kwargs["embed"].title.lower()
+    assert isinstance(kwargs["view"], MapFeedbackView)
+    assert kwargs["view"].source == "verified map index"
+    assert "file" not in kwargs
+    await cog.catalog.close()
+
+
+def test_map_feedback_remembers_correction_and_rejected_candidate(tmp_path, monkeypatch):
     cog = AssetLibraryCog(SimpleNamespace())
-    message = SimpleNamespace(
-        content="find map built in forest",
-        guild=SimpleNamespace(id=1437247431560400928),
-        channel=SimpleNamespace(send=send, guild=SimpleNamespace(id=1437247431560400928)),
+    monkeypatch.setattr(cog, "FEEDBACK_FILE", tmp_path / "feedback.json")
+
+    cog._record_map_feedback(
+        42,
+        "of a forest",
+        "bad-forest-map",
+        "bad",
+        "realistic battlemap with paths and useful cover",
     )
 
-    with patch.dict("os.environ", {"TEST_GUILD_ID": "1437247431560400928"}):
-        assert asyncio.run(cog.handle_message(message)) is True
-        assert sent
-        assert sent[0][1]["embed"].title == "Forest Map"
-        assert sent[0][1]["embed"].image.url == "attachment://map_forest.png"
-    assert isinstance(sent[0][1]["file"], discord.File)
-
-
-def test_named_map_does_not_silently_use_builtin(monkeypatch):
-    cog = AssetLibraryCog(SimpleNamespace())
-    monkeypatch.setenv("TEST_GUILD_ID", "1437247431560400928")
-
-    assert cog._find_local_map("forest") is not None
-    assert not "forest".startswith(("built in ", "builtin ", "generated "))
-
-
-def test_collection_page_is_not_treated_as_displayable_image():
-    assert AssetLibraryCog._find_local_map("show me a city") is not None
-    assert ImageCatalogService.displayable_image_url({"url": "https://example.com/maps/"}) is None
-    assert ImageCatalogService.displayable_image_url(
-        {"url": "https://example.com/maps/forest.png"}
-    ) == "https://example.com/maps/forest.png"
-
-
-def test_visible_map_feature_is_not_enabled_in_other_servers(monkeypatch):
-    monkeypatch.setenv("TEST_GUILD_ID", "1437247431560400928")
-    other_server = SimpleNamespace(guild=SimpleNamespace(id=999))
-
-    assert AssetLibraryCog._is_test_area(other_server) is False
-
-
-def test_openverse_map_requires_direct_image_and_open_license():
-    direct = {
-        "url": "https://example.com/map.png",
-        "license": "cc0",
-    }
-    source_only = {
-        "url": "https://example.com/maps/",
-        "license": "cc0",
-    }
-
-    assert ImageCatalogService.displayable_image_url(direct) == direct["url"]
-    assert ImageCatalogService.displayable_image_url(source_only) is None
-
-
-def test_openverse_relevance_rejects_unrelated_results():
-    dungeon = {"title": "Hand Drawn Dungeon Map", "tags": []}
-    florida = {"title": "Florida Tour, August 2006", "tags": []}
-    city = {"title": "City Map of New Orleans", "tags": []}
-    reference_map = {"title": "Pacific salmon temperate rain forest map", "tags": []}
-    forest_battlemap = {"title": "Forest Battlemap for VTT", "tags": []}
-
-    assert ImageCatalogService.relevant_openverse_map(dungeon, "dungeon") is True
-    assert ImageCatalogService.relevant_openverse_map(florida, "fantasy") is False
-    assert ImageCatalogService.relevant_openverse_map(city, "space station") is False
-    assert ImageCatalogService.relevant_openverse_map(reference_map, "forest") is False
-    assert ImageCatalogService.relevant_openverse_map(forest_battlemap, "forest") is True
-
-
-def test_google_candidate_requires_rpg_map_language():
-    items = [
-        {
-            "title": "Forest reference map",
-            "link": "https://example.com/forest.jpg",
-            "image": {"contextLink": "https://example.com/reference"},
-        },
-        {
-            "title": "Forest Battlemap for VTT",
-            "link": "https://example.com/forest-battlemap.jpg",
-            "image": {"contextLink": "https://example.com/rpg"},
-        },
+    bucket = cog._feedback_bucket(42, "forest")
+    assert "bad-forest-map" in bucket["avoid"]
+    assert cog._learned_notes(42, "map of a forest") == [
+        "realistic battlemap with paths and useful cover"
     ]
 
-    candidate = _google_map_candidate(items, "forest")
 
-    assert candidate is not None
-    assert candidate["license"] == "Needs review"
-    assert candidate["url"].endswith("forest-battlemap.jpg")
-
-
-def test_map_watch_writes_local_log_without_dm(tmp_path, monkeypatch):
-    watch_file = tmp_path / "map_search_watch.jsonl"
-    monkeypatch.setenv("TEST_GUILD_ID", "1437247431560400928")
-    monkeypatch.setattr(AssetLibraryCog, "WATCH_FILE", watch_file)
-    bot = SimpleNamespace(alert_owner=AsyncMock(side_effect=AssertionError("No DM")))
-    cog = AssetLibraryCog(bot)
-    target = SimpleNamespace(guild=SimpleNamespace(id=1437247431560400928))
-    actor = SimpleNamespace(__str__=lambda self: "tester")
-
-    asyncio.run(
-        cog._audit_map_search(
-            target,
-            actor,
-            "forest",
-            "no match",
-            None,
-        )
-    )
-
-    lines = watch_file.read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 1
-    record = json.loads(lines[0])
-    assert record["query"] == "forest"
-    assert record["source"] == "no match"
-
-
-def test_voice_filler_before_map_command_is_ignored(monkeypatch):
-    sent = []
-
-    async def send(*args, **kwargs):
-        sent.append((args, kwargs))
-
+@pytest.mark.anyio
+async def test_try_another_excludes_the_previous_map(tmp_path, monkeypatch):
+    first = {"id": "first", "name": "First Forest", "type": "map", "url": "https://example.com/first.jpg"}
+    second = {"id": "second", "name": "Better Forest", "type": "map", "url": "https://example.com/second.jpg"}
+    monkeypatch.setattr("cogs.asset_library.focused_map_search", lambda _query, limit=10: [first, second])
     cog = AssetLibraryCog(SimpleNamespace())
-    message = SimpleNamespace(
-        content="and map town",
-        author=SimpleNamespace(name="tester"),
-        guild=SimpleNamespace(id=1437247431560400928),
-        channel=SimpleNamespace(send=send, guild=SimpleNamespace(id=1437247431560400928)),
+    monkeypatch.setattr(cog, "FEEDBACK_FILE", tmp_path / "feedback.json")
+    cog._send_catalog_result = AsyncMock()
+    cog._audit_map_search = AsyncMock()
+    actor = SimpleNamespace(id=42)
+
+    await cog._search_and_send(
+        SimpleNamespace(guild=None),
+        "map",
+        "forest",
+        actor=actor,
+        exclude_candidates={"first"},
     )
 
-    monkeypatch.setenv("TEST_GUILD_ID", "1437247431560400928")
-    assert asyncio.run(cog.handle_message(message)) is True
-    assert sent
-    assert "Town" in sent[0][1]["embed"].title
+    assert cog._send_catalog_result.await_args.args[1] is second
+    await cog.catalog.close()
+
+
+@pytest.mark.anyio
+async def test_plain_map_prefix_uses_google_search_not_local_map():
+    cog = AssetLibraryCog(SimpleNamespace())
+    cog._search_google_map_and_send = AsyncMock()
+    cog._search_and_send = AsyncMock()
+    message = SimpleNamespace(
+        content="map of rpg forest",
+        channel=SimpleNamespace(),
+        author=SimpleNamespace(id=42),
+    )
+
+    handled = await cog.handle_message(message)
+
+    assert handled is True
+    cog._search_google_map_and_send.assert_awaited_once_with(message.channel, "of rpg forest")
+    cog._search_and_send.assert_not_awaited()
+    await cog.catalog.close()
+
+
+@pytest.mark.anyio
+async def test_map_result_includes_lightweight_editor_link():
+    bot = SimpleNamespace(web_service=SimpleNamespace(public_base_url="https://maps.example"))
+    cog = AssetLibraryCog(bot)
+    target = SimpleNamespace(send=AsyncMock())
+    entry = {
+        "id": "forest-1", "type": "map", "name": "Forest Battle Map",
+        "description": "A forest map.", "url": "https://images.example/forest.jpg",
+        "thumbnail_url": "", "source_page": "https://example.com/forest",
+        "artist": "Artist", "license": "Check source", "license_url": "",
+        "attribution": "Artist", "system": ["General RPG"], "tags": ["forest"],
+    }
+
+    await cog._send_catalog_result(target, entry)
+
+    view = target.send.await_args.kwargs["view"]
+    assert view.timeout is None
+    editor = next(item for item in view.children if item.label == "Edit Map / Add Tokens")
+    assert isinstance(editor, MapEditorLaunchButton)
+    assert editor.url is None
+    assert editor.style.name == "primary"
+    assert editor.image_url == "https://images.example/forest.jpg"
+    copy = next(item for item in view.children if item.label == "Copy Image")
+    assert isinstance(copy, OriginalMapCopyButton)
+    assert copy.image_url == "https://images.example/forest.jpg"
+    await cog.catalog.close()

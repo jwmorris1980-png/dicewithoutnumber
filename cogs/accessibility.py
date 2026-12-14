@@ -23,19 +23,19 @@ class QuickMenuView(discord.ui.View):
 
     @discord.ui.button(label="Characters", style=discord.ButtonStyle.primary)
     async def characters(self, interaction, button):
-        await self._tip(interaction, "Use `importsheet <link>`, then say `sheet`, `bind`, or `attack`.")
+        await self._tip(interaction, "Paste a Sheet link by itself to import it, then use `/sheet`, `/bind`, or `/attack`.")
 
     @discord.ui.button(label="Maps", style=discord.ButtonStyle.primary)
     async def maps(self, interaction, button):
-        await self._tip(interaction, "Say `map` for the interactive map, or use `/tracker map` for combat.")
+        await self._tip(interaction, "Use `find map forest` for a free RPG map, or `/tracker map` for combat.")
 
     @discord.ui.button(label="Help", style=discord.ButtonStyle.secondary)
     async def help(self, interaction, button):
-        await self._tip(interaction, "Say `help`, `tutorial`, or `setupguide` for the right level of guidance.")
+        await self._tip(interaction, "Use `/help`, `/tutorial`, or `/setupguide` for the right level of guidance.")
 
     @discord.ui.button(label="Support", style=discord.ButtonStyle.danger)
     async def support(self, interaction, button):
-        await self._tip(interaction, "Say `ticket <what happened>` or use `/ticket` to contact the bot owner.")
+        await self._tip(interaction, "Use `/ticket` or `!ticket <what happened>` to contact the bot owner.")
 
 
 class AccessibilityCog(commands.Cog):
@@ -81,11 +81,12 @@ class AccessibilityCog(commands.Cog):
         await self._send(
             target,
             "**DICEwithoutNumber Quick Tutorial**\n"
-            "1. Try `roll one d20` - commands work without `/` or `!` when the bot is installed here.\n"
-            "2. Use `importsheet <public Google Sheet link>` to load a character.\n"
-            "3. Say `sheet` to view the active character, then `bind` to remember it in this channel.\n"
-            "4. Say `map` or use `/tracker map` for interactive tactical maps.\n"
-            "5. Say `help` for every command or `ticket <problem>` if something breaks.",
+            "1. Try `/d 20+2` or `/d 2d6+3`, then press **Roll Again**. Works with personal installs.\n"
+            "2. Use `/import <Google Sheet link>` to load a character. Pasted links do not import automatically.\n"
+            "3. Use `/panel` to choose a character and roll from its sheet. Use `/saveroll` and `/savedrolls` for favorites.\n"
+            "4. Use `find map forest` or `/tracker map` for maps.\n"
+            "5. Add a player-approved `/highlight`, then read `/recap`. Enable optional `/rollflavor`.\n"
+            "Use `/help` for commands or `/ticket` for support. Plain text and ! commands need a server bot install.",
         )
 
     @app_commands.command(name="tutorial", description="Learn the bot with a short voice-friendly walkthrough.")
@@ -103,11 +104,11 @@ class AccessibilityCog(commands.Cog):
             target,
             "**Server Setup Guide**\n"
             "1. Give the bot View Channels, Send Messages, Read Message History, Embed Links, Attach Files, and Use Slash Commands.\n"
-            "2. Test with `health`, `roll one d20`, and `help`.\n"
+            "2. Test with `/health`, `roll one d20`, and `/help`.\n"
             "3. Start a campaign with `/campaign start`, then import and bind character sheets.\n"
-            "4. Open tactical play with `map` or `/tracker map`.\n"
+            "4. Open tactical play with `find map forest` or `/tracker map`.\n"
             "5. Use `/heartbeat` and `/backup` for owner diagnostics and backups.\n"
-            "If anything fails, use `ticket <what happened>`.",
+            "If anything fails, use `/ticket`.",
         )
 
     @app_commands.command(name="setupguide", description="Show the recommended server setup and permission checklist.")

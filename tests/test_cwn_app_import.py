@@ -42,3 +42,22 @@ def test_json_import_accepts_hp_container_and_named_skill_list():
     assert error is None
     assert character["hp"] == 11
     assert character["skills"] == {"Punch": 1, "Notice": 0}
+
+
+def test_cwn_google_sheet_uses_standard_b2_character_name():
+    rows = [[""] * 18 for _ in range(8)]
+    rows[0][0] = "Cities Without Number Character Sheet"
+    rows[1][1] = "Uplifted Porg"
+    rows[3][1] = "Level"
+    rows[3][3] = "2"
+    rows[3][12] = "Background"
+    rows[3][16] = "Coder"
+    rows[5][1] = "Strength"
+    rows[5][8] = "+1"
+
+    character, error = make_cog().parse_cwn_google_sheet(rows)
+
+    assert error is None
+    assert character["name"] == "Uplifted Porg"
+    assert character["level"] == 2
+    assert character["class"] == "Coder"

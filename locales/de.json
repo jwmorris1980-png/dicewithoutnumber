@@ -3,7 +3,7 @@
         "swn": {
             "title": "🚀 Stars Without Number - Schnellstart",
             "step1_title": "Schritt 1: Charaktererstellung",
-            "step1_desc": "Nutze `/swn` für zufällige Charaktere oder `/threshold_wizard`.\nImport von **[characterswithoutnumber.app](https://characterswithoutnumber.app)** via `/importsheet`.",
+            "step1_desc": "Nutze `/swnc` für zufällige Charaktere oder `/threshold_wizard`.\nImport von **[characterswithoutnumber.app](https://characterswithoutnumber.app)** via `/importsheet`.",
             "step2_title": "Schritt 2: Grundmechaniken",
             "step2_desc": "• **Fertigkeitsproben**: Wirf `2d6 + Fertigkeit + Attribut`. Höher ist besser.\n• **Kampf**: Wirf `1d20 + Angriffsbonus + Attribut`. Erreiche oder übertriff die RK.\n• **Rettungswürfe**: Wirf `1d20`. Gleich oder höher als dein Rettungswurf-Ziel.",
             "step3_title": "Schritt 3: Bot-Befehle",
@@ -39,11 +39,11 @@
     },
     "help": {
         "title": "🎲 Without Number Bot Hilfe",
-        "description": "Willkommen! Dieser Bot hilft dir beim Würfeln, Überprüfen deiner Ausrüstung und Verwalten deines Charakterbogens.\n🌐 **Bot-Infos:** [dicewithoutnumber.duckdns.org](http://147.182.248.196:8080)\n🛠️ **Kompatibel mit:** [characterswithoutnumber.app](https://characterswithoutnumber.app)\n\n**Neu? Tippe `/swnhelp`, `/wwnhelp` oder `/cwnhelp` für eine Kurzanleitung!**\n**Alle Befehle funktionieren sowohl mit `/` (Slash) als auch mit `!` (Präfix)!**",
+        "description": "Willkommen! Dieser Bot hilft dir beim Würfeln, Überprüfen deiner Ausrüstung und Verwalten deines Charakterbogens.\n🌐 **Bot-Infos:** [dicewithoutnumber.duckdns.org](http://147.182.248.196:8080)\n🛠️ **Kompatibel mit:** [characterswithoutnumber.app](https://characterswithoutnumber.app)\n\n**Neu? Tippe `/starthere system:SWN`, `/starthere system:WWN` oder `/starthere system:CWN` für eine Kurzanleitung!**\n**Alle Befehle funktionieren sowohl mit `/` (Slash) als auch mit `!` (Präfix)!**",
         "char_imports_title": "1a. Charakter-Importe",
         "char_imports_body": "**`/importsheet` | `!importsheet` <url>**\nVerknüpfe dein Google Sheet (SWN, WWN oder CWN). Lädt Werte und aktiviert die Synchronisierung!\n\n**`/importjson` | `!importjson` <url>**\nImportiere von einer JSON-URL (schnellster Weg zur Synchronisierung von *characterswithoutnumber.app*).\n\n**`/update` | `!update`**\nSynchronisiere sofort deine aktiven Charakterwerte von der Quell-URL.\n\n**`/link` | `!link` <url>**\nVerknüpfe deinen Charakter mit einer dauerhaften URL (JSON oder Google Sheet) für eine einfache Synchronisierung.\n\n**JSON-Datei Upload**\nZieh deine `.json` Exportdatei einfach in den Chat. Der Bot erledigt den Rest automatisch!\n\n**`/sheet` | `!sheet` | `/sc` | `/sf`**\nSieh dir deinen Charakter an. **`/sc`** für die Kampfansicht, **`/sf`** für die Vollansicht.",
         "char_mgmt_title": "1b. Charakterverwaltung",
-        "char_mgmt_body": "**`/switchchar` | `!switchchar` <Name>**\nWechsle zwischen deinen importierten Charakteren.\n\n**`/awardxp` | `!awardxp` <Menge>**\nVergib EP an deinen aktiven Charakter.\n\n**`/swn`, `/wwn`, `/cwn`**\nGeneriere sofort einen zufälligen Level 1 Charakter für dieses System.\n\n**`/threshold` | `/threshold_wizard`**\nWürfle 3d6 Attribute in der Reihenfolge aus oder nutze den interaktiven Assistenten!\n\n**`/swnhelp` | `/wwnhelp` | `/cwnhelp`**\nKurzanleitungen für dein gewähltes System!",
+        "char_mgmt_body": "**`/switchchar` | `!switchchar` <Name>**\nWechsle zwischen deinen importierten Charakteren.\n\n**`/awardxp` | `!awardxp` <Menge>**\nVergib EP an deinen aktiven Charakter.\n\n**`/swnc`, `/wwn`, `/cwn`**\nGeneriere sofort einen zufälligen Level 1 Charakter für dieses System.\n\n**`/threshold` | `/threshold_wizard`**\nWürfle 3d6 Attribute in der Reihenfolge aus oder nutze den interaktiven Assistenten!\n\n**`/starthere system:SWN` | `/starthere system:WWN` | `/starthere system:CWN`**\nKurzanleitungen für dein gewähltes System!",
         "rolling_title": "2. Würfeln & Kampf",
         "rolling_body": "**`/attack` | `!attack` [Waffe]**\nWirf 1d20 Angriff. Modifikatoren werden automatisch hinzugefügt!\n\n**`/skill` | `!skill` [Fertigkeit]**\nWirf 2d6 Fertigkeitsprobe (z.B. `!notice`).\n\n**`/roll` | `!roll` <Ausdruck> [Kommentar]**\nWürfle Standardwürfel (z.B. `!roll 1d20+2`). Unterstützt mehrere Ausdrücke!\n\n**`/3d6dr` | `!3d6dr`** / **`/4d6dr` | `!4d6dr`**\nSpezialisierte Würfe, die die niedrigsten Würfel automatisch ignorieren.",
         "tools_title": "3. Referenzen & Tools",

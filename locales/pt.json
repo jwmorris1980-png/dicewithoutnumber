@@ -3,7 +3,7 @@
         "swn": {
             "title": "🚀 Stars Without Number - Início Rápido",
             "step1_title": "Passo 1: Criação de Personagem",
-            "step1_desc": "Use `/swn` para um personagem aleatório ou `/threshold_wizard`.\nImporte do **[characterswithoutnumber.app](https://characterswithoutnumber.app)** usando `/importsheet`.",
+            "step1_desc": "Use `/swnc` para um personagem aleatório ou `/threshold_wizard`.\nImporte do **[characterswithoutnumber.app](https://characterswithoutnumber.app)** usando `/importsheet`.",
             "step2_title": "Passo 2: Mecânicas Básicas",
             "step2_desc": "• **Testes de Perícia**: Role `2d6 + Perícia + Atributo`. Quanto maior, melhor.\n• **Combate**: Role `1d20 + Bônus de Ataque + Atributo`. Atinja ou supere a CA.\n• **Salvaguardas**: Role `1d20`. Igual ou maior que seu objetivo de Salvaguarda.",
             "step3_title": "Passo 3: Comandos do Bot",
@@ -39,11 +39,11 @@
     },
     "help": {
         "title": "🎲 Ajuda do Bot Without Number",
-        "description": "Bem-vindo! Este bot ajuda você a rolar dados, verificar seu equipamento e gerenciar sua ficha de personagem.\n🌐 **Info do Bot:** [dicewithoutnumber.duckdns.org](http://147.182.248.196:8080)\n🛠️ **Compatível com:** [characterswithoutnumber.app](https://characterswithoutnumber.app)\n\n**Novo? Digite `/swnhelp`, `/wwnhelp` ou `/cwnhelp` para um guia rápido!**\n**Todos os comandos funcionam tanto com `/` (Slash) quanto com `!` (Prefixo)!**",
+        "description": "Bem-vindo! Este bot ajuda você a rolar dados, verificar seu equipamento e gerenciar sua ficha de personagem.\n🌐 **Info do Bot:** [dicewithoutnumber.duckdns.org](http://147.182.248.196:8080)\n🛠️ **Compatível com:** [characterswithoutnumber.app](https://characterswithoutnumber.app)\n\n**Novo? Digite `/starthere system:SWN`, `/starthere system:WWN` ou `/starthere system:CWN` para um guia rápido!**\n**Todos os comandos funcionam tanto com `/` (Slash) quanto com `!` (Prefixo)!**",
         "char_imports_title": "1a. Importações de Personagem",
         "char_imports_body": "**`/importsheet` | `!importsheet` <url>**\nLigue sua Google Sheet (SWN, WWN ou CWN). Carrega estatísticas e ativa a sincronização!\n\n**`/importjson` | `!importjson` <url>**\nImporte de um URL JSON (forma mais rápida de sincronizar com *characterswithoutnumber.app*).\n\n**`/update` | `!update`**\nSincroniza instantaneamente as estatísticas do seu personagem ativo a partir do URL de origem.\n\n**`/link` | `!link` <url>**\nConecte seu personagem a um URL persistente (JSON ou Google Sheet) para uma sincronização fácil.\n\n**Upload de Arquivo JSON**\nBasta arrastar e soltar seu arquivo `.json` no chat. O bot cuida disso automaticamente!\n\n**`/sheet` | `!sheet` | `/sc` | `/sf`**\nVeja seu personagem. **`/sc`** para visualização de Combate, **`/sf`** para visualização Completa.",
         "char_mgmt_title": "1b. Gerenciamento de Personagem",
-        "char_mgmt_body": "**`/switchchar` | `!switchchar` <nome>**\nAlterne entre seus personagens importados.\n\n**`/awardxp` | `!awardxp` <quantidade>**\nConceda XP ao seu personagem ativo.\n\n**`/swn`, `/wwn`, `/cwn`**\nGere instantaneamente um personagem aleatório de Nível 1 para esse sistema.\n\n**`/threshold` | `/threshold_wizard`**\nRole atributos 3d6 em ordem, ou use o Assistente interativo!\n\n**`/swnhelp` | `/wwnhelp` | `/cwnhelp`**\nGuias de início rápido para o seu sistema escolhido!",
+        "char_mgmt_body": "**`/switchchar` | `!switchchar` <nome>**\nAlterne entre seus personagens importados.\n\n**`/awardxp` | `!awardxp` <quantidade>**\nConceda XP ao seu personagem ativo.\n\n**`/swnc`, `/wwn`, `/cwn`**\nGere instantaneamente um personagem aleatório de Nível 1 para esse sistema.\n\n**`/threshold` | `/threshold_wizard`**\nRole atributos 3d6 em ordem, ou use o Assistente interativo!\n\n**`/starthere system:SWN` | `/starthere system:WWN` | `/starthere system:CWN`**\nGuias de início rápido para o seu sistema escolhido!",
         "rolling_title": "2. Rolagens e Combate",
         "rolling_body": "**`/attack` | `!attack` [arma]**\nRole 1d20 de ataque. Adiciona modificadores automaticamente!\n\n**`/skill` | `!skill` [nome_perícia]**\nRole 2d6 de perícia (ex: `!notice`).\n\n**`/roll` | `!roll` <expressão> [comentário]**\nRole dados padrão (ex: `!roll 1d20+2`). Suporta múltiplas expressões!\n\n**`/3d6dr` | `!3d6dr`** / **`/4d6dr` | `!4d6dr`**\nRolagens especializadas que descartam os dados mais baixos.",
         "tools_title": "3. Referência e Ferramentas",

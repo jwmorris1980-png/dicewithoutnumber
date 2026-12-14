@@ -1,6 +1,7 @@
 import discord
 from discord import app_commands
 from discord.ext import commands
+import re
 
 
 class VoiceAccessCog(commands.Cog):
@@ -26,12 +27,24 @@ class VoiceAccessCog(commands.Cog):
         )
         await interaction.response.send_message(text, ephemeral=True)
 
-    @app_commands.command(name="voice", description="Run a natural spoken command through your personal app install.")
-    @app_commands.describe(phrase="Say a command, such as: roll one d6")
-    @app_commands.allowed_installs(guilds=True, users=True)
-    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
-    async def voice_slash(self, interaction: discord.Interaction, phrase: str):
+    async def _run_personal_phrase(self, interaction: discord.Interaction, phrase: str):
         phrase = " ".join((phrase or "").strip().split())
+        legacy_roll = re.fullmatch(r"[!?](roll|gmroll)\s+(.+)", phrase, flags=re.IGNORECASE)
+        if legacy_roll:
+            dice_cog = self.bot.get_cog("DiceCog")
+            if not dice_cog:
+                await interaction.response.send_message("Dice commands are temporarily unavailable.", ephemeral=True)
+                return
+            await interaction.response.defer(ephemeral=legacy_roll.group(1).lower() == "gmroll")
+            await dice_cog._perform_roll(
+                interaction,
+                legacy_roll.group(2),
+                None,
+                1,
+                is_hidden=legacy_roll.group(1).lower() == "gmroll",
+            )
+            return
+
         normalized, _ = self.bot.web_service._normalize_voice_roll_message(phrase)
         if normalized.startswith(("!roll ", "!gmroll ", "!multiroll ", "!attack ", "!skill ")):
             command, expression = normalized[1:].split(" ", 1)
@@ -74,6 +87,20 @@ class VoiceAccessCog(commands.Cog):
             "I could not understand that voice command. Try `/voicehelp`.",
             ephemeral=True,
         )
+
+    @app_commands.command(name="voice", description="Run a natural spoken command through your personal app install.")
+    @app_commands.describe(phrase="Say a command, such as: roll one d6")
+    @app_commands.allowed_installs(guilds=True, users=True)
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    async def voice_slash(self, interaction: discord.Interaction, phrase: str):
+        await self._run_personal_phrase(interaction, phrase)
+
+    @app_commands.command(name="run", description="Run a personal legacy dice command, such as !roll 3d6kh2+2.")
+    @app_commands.describe(command="A !roll, ?roll, !gmroll, or ?gmroll command")
+    @app_commands.allowed_installs(guilds=True, users=True)
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    async def run_slash(self, interaction: discord.Interaction, command: str):
+        await self._run_personal_phrase(interaction, command)
 
     @app_commands.command(name="catchup", description="Read recent messages aloud-friendly so you do not need to scroll.")
     @app_commands.describe(count="How many recent messages to summarize, from 1 to 20.")

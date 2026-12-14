@@ -6,6 +6,7 @@ import os
 import re
 from typing import Optional
 from services.map_service import MapRenderer
+from services.compact_map import compact_map
 from services.permissions import is_gm_check
 
 class MapMovementView(discord.ui.View):
@@ -75,6 +76,10 @@ class MapMovementView(discord.ui.View):
         theme_select.callback = self.theme_callback
         self.add_item(theme_select)
 
+    async def on_error(self, interaction, error, item):
+        from services.panel_diagnostics import report_failure
+        await report_failure(self.cog.bot, interaction, getattr(item, 'label', None) or 'Map control', error)
+
     async def select_callback(self, interaction: discord.Interaction):
         self.current_selection = int(interaction.data['values'][0])
         await self.update_view(interaction)
@@ -100,15 +105,15 @@ class MapMovementView(discord.ui.View):
     async def up(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.move(interaction, 0, -1)
 
-    @discord.ui.button(label="←", style=discord.ButtonStyle.gray, row=2)
+    @discord.ui.button(label="←", style=discord.ButtonStyle.gray, row=1)
     async def left(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.move(interaction, -1, 0)
 
-    @discord.ui.button(label="→", style=discord.ButtonStyle.gray, row=2)
+    @discord.ui.button(label="→", style=discord.ButtonStyle.gray, row=1)
     async def right(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.move(interaction, 1, 0)
 
-    @discord.ui.button(label="↓", style=discord.ButtonStyle.gray, row=3)
+    @discord.ui.button(label="↓", style=discord.ButtonStyle.gray, row=1)
     async def down(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.move(interaction, 0, 1)
 
@@ -146,7 +151,7 @@ class MapMovementView(discord.ui.View):
         background_path = self._get_background_path(data)
         grid_type = data.get("grid_type", "square")
         buffer = self.cog.map_renderer.render_map(data["combatants"], theme_name=theme, background_path=background_path, grid_type=grid_type)
-        file = discord.File(fp=buffer, filename="map.png")
+        file = discord.File(compact_map(buffer, data["combatants"]), filename="map.png")
         
         embed = discord.Embed(title="🗺️ Tactical Map", color=discord.Color.blue())
         embed.set_image(url="attachment://map.png")
@@ -312,7 +317,6 @@ class TacticalControllerView(discord.ui.View):
         self._setup_grid()
         await interaction.response.edit_message(attachments=[file], embed=embed, view=self)
 
-@app_commands.guild_only()
 class TrackerCog(commands.GroupCog, group_name="tracker", description="Manage combat initiative, HP, and tactical maps."):
     def __init__(self, bot):
         self.bot = bot
@@ -659,43 +663,32 @@ class TrackerCog(commands.GroupCog, group_name="tracker", description="Manage co
 
     @app_commands.command(name="map", description="Show the tactical map for the current combat.")
     async def map(self, interaction: discord.Interaction):
+        # A component needs its own response message. A plain defer on a
+        # button acknowledges an edit to the character panel instead.
+        await interaction.response.defer(thinking=True)
         guild_id = interaction.guild_id or interaction.user.id
-        channel_id = interaction.channel.id if 'interaction' in locals() else ctx.channel.id
-        data = self.get_guild_tracker(guild_id, channel_id)
-        
-        if not data["combatants"]:
-            await interaction.response.send_message("The combat tracker is empty. Add combatants first.", ephemeral=True)
-            return
-            
-        # Update active channel ID for Social Map sync
-        data["active_channel_id"] = interaction.channel_id
-        self.save_guild_tracker(guild_id, data, channel_id)
-            
-        await interaction.response.defer()
-        
+        channel_id = interaction.channel_id
         try:
-            theme = data.get("theme", "default")
-            background_path = self._get_background_path(data)
-            
-            grid_type = data.get("grid_type", "square")
-            buffer = self.map_renderer.render_map(data["combatants"], theme_name=theme, background_path=background_path, grid_type=grid_type)
-            file = discord.File(fp=buffer, filename="map.png")
-            
-            embed = discord.Embed(title="🗺️ Tactical Map", color=discord.Color.blue())
+            data = self.get_guild_tracker(guild_id, channel_id)
+            if data.get("active_channel_id") != channel_id:
+                data["active_channel_id"] = channel_id
+                self.save_guild_tracker(guild_id, data, channel_id)
+            buffer = self.map_renderer.render_map(
+                data["combatants"], theme_name=data.get("theme", "default"),
+                background_path=self._get_background_path(data), grid_type=data.get("grid_type", "square"),
+                drawings=data.get("drawings") or [],
+            )
+            file = discord.File(compact_map(buffer, data["combatants"]), filename="map.png")
+            embed = discord.Embed(title="Tactical Map", color=discord.Color.blue())
             embed.set_image(url="attachment://map.png")
-            
-            # Add link to interactive map
-            # Determine IP and port
-            ip = "147.182.248.196"
-            port = 8080
-            link = f"http://{ip}:{port}/map?guild_id={guild_id}&channel_id={channel_id}"
-            bg_notice = "\n🎨 *Custom Background Active*" if background_path else ""
-            embed.description = f"🔗 [**Open Interactive Map**]({link})\nMove tokens with buttons or mouse!{bg_notice}"
-            
+            embed.description = ("Select a token and use the arrows to move it."
+                                 if data["combatants"] else
+                                 "The tracker is empty. Use /tracker add with a square such as B3 to place a token.")
             view = MapMovementView(self, guild_id, channel_id, data["combatants"])
-            await interaction.followup.send(file=file, embed=embed, view=view)
-        except Exception as e:
-            await interaction.followup.send(f"❌ Failed to render map: `{e}`")
+            await interaction.edit_original_response(attachments=[file], embed=embed, view=view)
+        except Exception as exc:
+            from services.panel_diagnostics import report_failure
+            await report_failure(self.bot, interaction, 'Map', exc, deferred_map=True)
 
     @app_commands.command(name="controller", description="Open the Tactical Button Controller for the map.")
     async def controller(self, interaction: discord.Interaction):
@@ -864,50 +857,54 @@ class TrackerCog(commands.GroupCog, group_name="tracker", description="Manage co
             turn_details = f" (HP: {current['current_hp']}/{current['max_hp']} {status})"
         await interaction.response.send_message(f"▶️ **Next Turn:** It is now **{current['name']}**'s turn!{turn_details}{cond_str}")
 
-    @app_commands.command(name="party", description="Add all players from the active Campaign to the tracker.")
+    def _add_party(self, guild_id, channel_id):
+        """Add campaign players and characters chosen in this channel to its tracker.
+        Returns (added names, message if nobody could be found)."""
+        from services.panel_effects import game_players
+        data = self.get_guild_tracker(guild_id, channel_id)
+        names = {c["name"].casefold() for c in data["combatants"]}
+        candidates = []
+        camp_data = self.bot.db.get_campaign(guild_id) or {}
+        for p in (camp_data.get("players") or {}).values():
+            if p.get("char_name"):
+                candidates.append((p["char_name"], p.get("max_hp"), p.get("current_hp"), p.get("ac", 10)))
+        for user_id, name in game_players(self.bot.db, channel_id):
+            char = self.bot.db.get_character(int(user_id), name) or {}
+            try:
+                hp = max(1, int(char.get("hp") or 0))
+            except (TypeError, ValueError):
+                hp = 1
+            candidates.append((name, hp, hp, char.get("ac", 10)))
+        if not candidates:
+            return [], "Nobody to add yet: start a campaign, or have players choose their character in this channel."
+        added = []
+        for name, max_hp, current_hp, ac in candidates:
+            if name.casefold() in names:
+                continue
+            max_hp = max_hp or current_hp or 1
+            data["combatants"].append({
+                "id": max([c["id"] for c in data["combatants"]] or [0]) + 1,
+                "name": name, "max_hp": max_hp, "current_hp": current_hp if current_hp is not None else max_hp,
+                "ac": ac or 10, "hidden": False, "conditions": [], "distance": "",
+                "is_enemy": False, "x": None, "y": None,
+            })
+            names.add(name.casefold())
+            added.append(name)
+        if added:
+            self.save_guild_tracker(guild_id, data, channel_id)
+        return added, None
+
+    @app_commands.command(name="party", description="Add the campaign's players and this channel's characters to the tracker.")
     async def add_party(self, interaction: discord.Interaction):
         guild_id = interaction.guild_id or interaction.user.id
-        tracker_channel_id = interaction.channel.id if 'interaction' in locals() else ctx.channel.id
-        data = self.get_guild_tracker(guild_id, channel_id)
-        
-        # Load campaign from database
-        camp_data = self.bot.db.get_campaign(guild_id)
-        if not camp_data:
-            await interaction.response.send_message("❌ No active campaign found to import players from! Use `/campaign start`.", ephemeral=True)
-            return
-            
-        players = camp_data.get("players", {})
-        if not players:
-            await interaction.response.send_message("❌ The campaign has no players to import.", ephemeral=True)
-            return
-            
-        added = []
-        for uid, p in players.items():
-            new_id = 1
-            if tracker_data["combatants"]:
-                new_id = max([c["id"] for c in tracker_data["combatants"]]) + 1
-            
-            # Check if they already exist in the tracker to avoid dupes
-            if not any(c["name"] == p["char_name"] for c in tracker_data["combatants"]):
-                tracker_data["combatants"].append({
-                    "id": new_id,
-                    "name": p["char_name"],
-                    "max_hp": p["max_hp"],
-                    "current_hp": p["current_hp"],
-                    "ac": p.get("ac", 10),
-                    "hidden": False,
-                    "conditions": [],
-                    "is_enemy": False,
-                    "x": None,
-                    "y": None
-                })
-                added.append(p["char_name"])
-                
-        if added:
-            self.save_guild_tracker(guild_id, tracker_data)
-            await interaction.response.send_message(f"✅ Auto-added Party to tracker: **{', '.join(added)}**")
+        added, problem = self._add_party(guild_id, interaction.channel.id)
+        if problem:
+            await interaction.response.send_message(f"❌ {problem}", ephemeral=True)
+        elif added:
+            await interaction.response.send_message(f"✅ Added to tracker: **{', '.join(added)}**",
+                                                    allowed_mentions=discord.AllowedMentions.none())
         else:
-            await interaction.response.send_message("No new players to add (they might already be in the tracker).", ephemeral=True)
+            await interaction.response.send_message("No new players to add (they're already on the tracker).", ephemeral=True)
 
 
     @commands.group(name="tracker", invoke_without_command=True, help="Manage the combat tracker. Subcommands: add, damage, remove, clear, list.")
@@ -1248,45 +1245,13 @@ class TrackerCog(commands.GroupCog, group_name="tracker", description="Manage co
     @tracker_text.command(name="party", help="Import all players from the campaign into the tracker.")
     async def tracker_party(self, ctx):
         guild_id = ctx.guild.id if ctx.guild else ctx.author.id
-        tracker_channel_id = interaction.channel.id if 'interaction' in locals() else ctx.channel.id
-        data = self.get_guild_tracker(guild_id, channel_id)
-        
-        # Load campaign from database
-        camp_data = self.bot.db.get_campaign(guild_id)
-        if not camp_data:
-            await ctx.send("❌ No active campaign found! A GM must `!campaign start` one.")
-            return
-            
-        players = camp_data.get("players", {})
-        if not players:
-            await ctx.send("❌ The campaign has no players to import. Have them `!campaign join`!")
-            return
-            
-        added = []
-        for uid, p in players.items():
-            new_id = 1
-            if tracker_data["combatants"]:
-                new_id = max([c["id"] for c in tracker_data["combatants"]]) + 1
-            
-            if not any(c["name"] == p["char_name"] for c in tracker_data["combatants"]):
-                tracker_data["combatants"].append({
-                    "id": new_id,
-                    "name": p["char_name"],
-                    "max_hp": p["max_hp"],
-                    "current_hp": p["current_hp"],
-                    "conditions": [],
-                    "distance": "",
-                    "is_enemy": False,
-                    "x": None,
-                    "y": None
-                })
-                added.append(p["char_name"])
-                
-        if added:
-            self.save_guild_tracker(guild_id, tracker_data)
-            await ctx.send(f"✅ Auto-added Party to tracker: **{', '.join(added)}**")
+        added, problem = self._add_party(guild_id, ctx.channel.id)
+        if problem:
+            await ctx.send(f"❌ {problem}")
+        elif added:
+            await ctx.send(f"✅ Added to tracker: **{', '.join(added)}**", allowed_mentions=discord.AllowedMentions.none())
         else:
-            await ctx.send("No new players to add (they might already be in the tracker).")
+            await ctx.send("No new players to add (they're already on the tracker).")
 
 # Standalone /importmap command (outside the tracker group)
 @app_commands.command(name="importmap", description="Upload a custom tactical map background image.")

@@ -19,8 +19,8 @@ CATEGORIES = {
         "color": discord.Color.blue(),
         "fields": [
             ("Import", (
-                "Paste a Google Sheet link or attach CSV/TXT/JSON — auto-imports\n"
-                "`/importsheet` `!importsheet` — Manual import\n"
+                "`/import` `!import` — Import a Google Sheet or attached CSV/TXT/JSON (use `name` if two sheets share a name)\n"
+                "Pasted links and attachments stay as ordinary chat until you import them.\n"
                 "`/importjson` `!importjson` `!uploadjson` — Import JSON from URL or attachment"
             )),
             ("View & Sync", (
@@ -32,7 +32,7 @@ CATEGORIES = {
             )),
             ("Ships & Generation", (
                 "`/ship` `!ship` `/shiplist` `!shiplist` — Starship sheets\n"
-                "`/threshold_wizard` `/swn` `/wwn` `/cwn` `/threshold` — Character generation"
+                "`/threshold_wizard` `/swnc` `/wwn` `/cwn` `/threshold` — Character generation"
             )),
         ],
     },
@@ -135,8 +135,8 @@ CATEGORIES = {
         "color": discord.Color.purple(),
         "fields": [
             ("No-Prefix Commands", (
-                "`roll one d6`, `sheet`, `help` — Works without `/` or `!`\n"
-                "A no-prefix command must start with the exact command name on one line\n"
+                "`roll one d6` — Works without `/` or `!`\n"
+                "Use `/sheet`, `!sheet`, `/help`, or `!help` for menus and character sheets\n"
                 "`accessibility` — Switch between standard, simple, or private responses"
             )),
             ("Features Toggle", (
@@ -160,8 +160,15 @@ CATEGORIES = {
         "emoji": "⚔️",
         "color": discord.Color.orange(),
         "fields": [
+            ("Start a game in this channel", (
+                "`/dnd4e` `/swn` `/pathfinder1e` `/pathfinder2e` — Pick the game and start playing here; no setup form.\n"
+                "`/initiative modifier:5` — Roll using this channel's game and your total modifier. Defaults to +0; no sheet bonuses added.\n"
+                "`/d expression:initiative+5` also works. Ordinary `/d` expressions stay unchanged.\n"
+                "`/ask` — Ask rules questions using this channel's selection. 4e has Player's Handbook lookup; SWN/Pathfinder currently have initiative guidance and reference links.\n"
+                "`/swnc` — Generate an SWN character. A human GM runs play; the game starter or GM can change the selection."
+            )),
             ("Campaign", (
-                "`/campaign start` `/campaign join` `/campaign leave` `/campaign info`\n"
+                "`/campaign info` — View GM and players. `/campaign leave` — Leave the roster.\n"
                 "`!campaign start/join/leave/info`"
             )),
             ("Party", (
@@ -195,7 +202,7 @@ CATEGORIES = {
             )),
             ("Getting Help", (
                 "`/starthere` `!starthere` — Quick start guide\n"
-                "`/swnhelp` `/wwnhelp` `/cwnhelp` — Game-specific guides\n"
+                "`/starthere system:SWN` (or WWN/CWN) — Game-specific guides\n"
                 "`/ticket` `!ticket` — Open a support ticket\n"
                 "`/tickets` `/ticketview` `/ticketreply` `/ticketclose` — Ticket management"
             )),

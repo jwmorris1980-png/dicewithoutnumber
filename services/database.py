@@ -148,14 +148,88 @@ class DatabaseService:
                     PRIMARY KEY (message_id, emoji)
                 )
             ''')
+
+            # Character journals are opt-in per channel.  They intentionally
+            # belong to Discord users, rather than display names, so changing a
+            # nickname cannot merge two players' records.
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS character_journals (
+                    guild_id TEXT,
+                    channel_id TEXT,
+                    user_id TEXT,
+                    character_name TEXT NOT NULL,
+                    appearance TEXT DEFAULT '',
+                    portrait_url TEXT DEFAULT '',
+                    summary TEXT DEFAULT '',
+                    event_count INTEGER DEFAULT 0,
+                    summary_message_id TEXT DEFAULT '',
+                    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (guild_id, channel_id, user_id)
+                )
+            ''')
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS character_journal_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    guild_id TEXT,
+                    channel_id TEXT,
+                    user_id TEXT,
+                    message_id TEXT,
+                    content TEXT,
+                    timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+            cursor.execute("PRAGMA table_info(character_journal_events)")
+            event_columns = [column[1] for column in cursor.fetchall()]
+            if "message_id" not in event_columns:
+                cursor.execute("ALTER TABLE character_journal_events ADD COLUMN message_id TEXT")
+            cursor.execute('''
+                CREATE UNIQUE INDEX IF NOT EXISTS character_journal_event_message
+                ON character_journal_events (guild_id, channel_id, message_id)
+                WHERE message_id IS NOT NULL
+            ''')
             cursor.execute('''
                 CREATE TABLE IF NOT EXISTS server_characters (
                     guild_id TEXT,
                     user_id TEXT,
                     character_name TEXT,
                     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-                    PRIMARY KEY (guild_id, user_id)
+                    PRIMARY KEY (guild_id, user_id, character_name)
                 )
+            ''')
+            # Early releases kept only one character per player per server.
+            # Preserve those rows while upgrading the registry to hold a party
+            # member's full character roster.
+            cursor.execute("PRAGMA table_info(server_characters)")
+            server_character_columns = cursor.fetchall()
+            primary_key_columns = [column[1] for column in server_character_columns if column[5]]
+            if primary_key_columns == ["guild_id", "user_id"]:
+                cursor.execute("ALTER TABLE server_characters RENAME TO server_characters_old")
+                cursor.execute('''
+                    CREATE TABLE server_characters (
+                        guild_id TEXT,
+                        user_id TEXT,
+                        character_name TEXT,
+                        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                        PRIMARY KEY (guild_id, user_id, character_name)
+                    )
+                ''')
+                cursor.execute('''
+                    INSERT INTO server_characters (guild_id, user_id, character_name, updated_at)
+                    SELECT guild_id, user_id, character_name, updated_at
+                    FROM server_characters_old
+                ''')
+                cursor.execute("DROP TABLE server_characters_old")
+
+            # Restore existing characters to servers that previously knew the
+            # player. Older versions could retain only one roster entry per
+            # player even though the character records themselves were safe.
+            cursor.execute('''
+                INSERT OR IGNORE INTO server_characters (
+                    guild_id, user_id, character_name, updated_at
+                )
+                SELECT DISTINCT sc.guild_id, c.user_id, c.character_name, CURRENT_TIMESTAMP
+                FROM server_characters sc
+                JOIN characters c ON c.user_id = sc.user_id
             ''')
 
             # Persistent support tickets and their conversation history.
@@ -185,17 +259,6 @@ class DatabaseService:
                     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
                 )
             ''')
-            # Starships Table
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS starships (
-                    user_id TEXT,
-                    ship_name TEXT,
-                    data TEXT,
-                    is_active INTEGER DEFAULT 0,
-                    PRIMARY KEY (user_id, ship_name)
-                )
-            ''')
-
             cursor.execute('''
                 CREATE TABLE IF NOT EXISTS runtime_errors (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -502,7 +565,12 @@ class DatabaseService:
         user_id = str(user_id)
         with self._get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute('SELECT character_name FROM characters WHERE user_id = ?', (user_id,))
+            cursor.execute('''
+                SELECT character_name
+                FROM characters
+                WHERE user_id = ?
+                ORDER BY is_active DESC, character_name COLLATE NOCASE ASC
+            ''', (user_id,))
             return [row[0] for row in cursor.fetchall()]
 
     # Starship Operations
@@ -515,7 +583,7 @@ class DatabaseService:
             # Insert or replace ship
             cursor.execute('''
                 INSERT OR REPLACE INTO starships (user_id, ship_name, data, is_active)
-                VALUES (?, ?, ?, 1)
+                VALUES (?, ?, ?, ?, 1)
             ''', (user_id, ship_name, json.dumps(ship_data)))
             conn.commit()
 
@@ -668,3 +736,170 @@ class DatabaseService:
                 WHERE guild_id = ?
             ''', (guild_id,))
             return [row[0] for row in cursor.fetchall()]
+
+    def list_linked_sheet_characters(self):
+        """Return character records whose public Google Sheet can be refreshed."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('''
+                SELECT user_id, character_name, system, data, source_url
+                FROM characters
+                WHERE source_url LIKE '%docs.google.com/spreadsheets%'
+            ''')
+            result = []
+            for user_id, name, system, data, source_url in cursor.fetchall():
+                character = json.loads(data)
+                character.update({
+                    "user_id": user_id,
+                    "name": name,
+                    "system": system,
+                    "source_url": source_url,
+                })
+                result.append(character)
+            return result
+
+    # Character Journal Operations
+    def save_character_journal(self, guild_id, channel_id, user_id, name, appearance=""):
+        with self._get_connection() as conn:
+            conn.execute('''
+                INSERT INTO character_journals (
+                    guild_id, channel_id, user_id, character_name, appearance, updated_at
+                ) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(guild_id, channel_id, user_id) DO UPDATE SET
+                    character_name = excluded.character_name,
+                    appearance = excluded.appearance,
+                    portrait_url = '',
+                    summary = '',
+                    event_count = 0,
+                    summary_message_id = '',
+                    updated_at = CURRENT_TIMESTAMP
+            ''', (str(guild_id), str(channel_id), str(user_id), str(name), str(appearance or "")))
+            conn.execute('''
+                DELETE FROM character_journal_events
+                WHERE guild_id = ? AND channel_id = ? AND user_id = ?
+            ''', (str(guild_id), str(channel_id), str(user_id)))
+            conn.commit()
+
+    def rename_character(self, user_id, old_name, new_name):
+        """Rename a character and retain its channel and server references."""
+        user_id = str(user_id)
+        old_name, new_name = str(old_name), str(new_name)
+        if not new_name or old_name == new_name:
+            return False
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                'SELECT 1 FROM characters WHERE user_id = ? AND character_name = ?',
+                (user_id, old_name),
+            )
+            if not cursor.fetchone():
+                return False
+            cursor.execute(
+                'SELECT 1 FROM characters WHERE user_id = ? AND character_name = ?',
+                (user_id, new_name),
+            )
+            if cursor.fetchone():
+                cursor.execute(
+                    'DELETE FROM characters WHERE user_id = ? AND character_name = ?',
+                    (user_id, old_name),
+                )
+            else:
+                cursor.execute(
+                    'UPDATE characters SET character_name = ? WHERE user_id = ? AND character_name = ?',
+                    (new_name, user_id, old_name),
+                )
+            cursor.execute(
+                'UPDATE character_bindings SET character_name = ? WHERE user_id = ? AND character_name = ?',
+                (new_name, user_id, old_name),
+            )
+            cursor.execute('''
+                INSERT OR REPLACE INTO server_characters (
+                    guild_id, user_id, character_name, updated_at
+                )
+                SELECT guild_id, user_id, ?, CURRENT_TIMESTAMP
+                FROM server_characters
+                WHERE user_id = ? AND character_name = ?
+            ''', (new_name, user_id, old_name))
+            cursor.execute(
+                'DELETE FROM server_characters WHERE user_id = ? AND character_name = ?',
+                (user_id, old_name),
+            )
+            conn.commit()
+        return True
+
+    def get_character_journal(self, guild_id, channel_id, user_id):
+        with self._get_connection() as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute('''
+                SELECT * FROM character_journals
+                WHERE guild_id = ? AND channel_id = ? AND user_id = ?
+            ''', (str(guild_id), str(channel_id), str(user_id))).fetchone()
+            return dict(row) if row else None
+
+    def list_character_journals(self, guild_id, channel_id):
+        with self._get_connection() as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute('''
+                SELECT * FROM character_journals
+                WHERE guild_id = ? AND channel_id = ?
+                ORDER BY character_name COLLATE NOCASE
+            ''', (str(guild_id), str(channel_id))).fetchall()
+            return [dict(row) for row in rows]
+
+    def list_server_character_journals(self, guild_id):
+        """Return all channel-specific journals in a server, newest first."""
+        with self._get_connection() as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute('''
+                SELECT * FROM character_journals
+                WHERE guild_id = ?
+                ORDER BY updated_at DESC, character_name COLLATE NOCASE
+            ''', (str(guild_id),)).fetchall()
+            return [dict(row) for row in rows]
+
+    def add_character_journal_event(self, guild_id, channel_id, user_id, content, message_id=None):
+        with self._get_connection() as conn:
+            cursor = conn.execute('''
+                INSERT OR IGNORE INTO character_journal_events (
+                    guild_id, channel_id, user_id, message_id, content
+                ) VALUES (?, ?, ?, ?, ?)
+            ''', (str(guild_id), str(channel_id), str(user_id),
+                  str(message_id) if message_id is not None else None, str(content)))
+            if cursor.rowcount:
+                conn.execute('''
+                    UPDATE character_journals
+                    SET event_count = event_count + 1, updated_at = CURRENT_TIMESTAMP
+                    WHERE guild_id = ? AND channel_id = ? AND user_id = ?
+                ''', (str(guild_id), str(channel_id), str(user_id)))
+            count = conn.execute('''
+                SELECT event_count FROM character_journals
+                WHERE guild_id = ? AND channel_id = ? AND user_id = ?
+            ''', (str(guild_id), str(channel_id), str(user_id))).fetchone()
+            conn.commit()
+            return count[0] if count else 0
+
+    def get_character_journal_events(self, guild_id, channel_id, user_id, limit=12):
+        with self._get_connection() as conn:
+            rows = conn.execute('''
+                SELECT content FROM character_journal_events
+                WHERE guild_id = ? AND channel_id = ? AND user_id = ?
+                ORDER BY id DESC LIMIT ?
+            ''', (str(guild_id), str(channel_id), str(user_id), int(limit))).fetchall()
+            return [row[0] for row in reversed(rows)]
+
+    def update_character_journal_card(self, guild_id, channel_id, user_id, *, summary=None,
+                                      portrait_url=None, summary_message_id=None):
+        assignments, values = [], []
+        for column, value in (("summary", summary), ("portrait_url", portrait_url),
+                              ("summary_message_id", summary_message_id)):
+            if value is not None:
+                assignments.append(f"{column} = ?")
+                values.append(str(value))
+        if not assignments:
+            return
+        assignments.append("updated_at = CURRENT_TIMESTAMP")
+        values.extend((str(guild_id), str(channel_id), str(user_id)))
+        with self._get_connection() as conn:
+            conn.execute(f'''UPDATE character_journals SET {', '.join(assignments)}
+                WHERE guild_id = ? AND channel_id = ? AND user_id = ?''', values)
+            conn.commit()

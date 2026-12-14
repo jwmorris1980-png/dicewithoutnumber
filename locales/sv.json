@@ -3,7 +3,7 @@
         "swn": {
             "title": "🚀 Stars Without Number - Snabbstart",
             "step1_title": "Steg 1: Skapa karaktär",
-            "step1_desc": "Använd `/swn` för en slumpmässig karaktär eller `/threshold_wizard` för att slå fram grundegenskaper.\nImportera från **[characterswithoutnumber.app](https://characterswithoutnumber.app)** eller Sectors Without Number med `/importsheet`.",
+            "step1_desc": "Använd `/swnc` för en slumpmässig karaktär eller `/threshold_wizard` för att slå fram grundegenskaper.\nImportera från **[characterswithoutnumber.app](https://characterswithoutnumber.app)** eller Sectors Without Number med `/importsheet`.",
             "step2_title": "Steg 2: Grundläggande mekanik",
             "step2_desc": "• **Färdighetsslag**: Slå `2d6 + Färdighet + Grundegenskap`. Högt är bäst.\n• **Strid**: Slå `1d20 + Attackbonus + Grundegenskap`. Möta eller slå AC.\n• **Räddningsslag**: Slå `1d20`. Lika med eller högre än ditt mål för räddningsslag.",
             "step3_title": "Steg 3: Bot-kommandon",
@@ -39,11 +39,11 @@
     },
     "help": {
         "title": "🎲 Without Number Bot Hjälp",
-        "description": "Välkommen! Denna bot hjälper dig att slå tärning, kolla utrustning och hantera ditt karaktärsblad.\n🌐 **Bot-info:** [dicewithoutnumber.duckdns.org](http://147.182.248.196:8080)\n🛠️ **Kompatibel med:** [characterswithoutnumber.app](https://characterswithoutnumber.app)\n\n**Ny? Skriv `/swnhelp`, `/wwnhelp` eller `/cwnhelp` för en snabbguide!**\n**Alla kommandon fungerar både med `/` (Slash) och `!` (Prefix)!**",
+        "description": "Välkommen! Denna bot hjälper dig att slå tärning, kolla utrustning och hantera ditt karaktärsblad.\n🌐 **Bot-info:** [dicewithoutnumber.duckdns.org](http://147.182.248.196:8080)\n🛠️ **Kompatibel med:** [characterswithoutnumber.app](https://characterswithoutnumber.app)\n\n**Ny? Skriv `/starthere system:SWN`, `/starthere system:WWN` eller `/starthere system:CWN` för en snabbguide!**\n**Alla kommandon fungerar både med `/` (Slash) och `!` (Prefix)!**",
         "char_imports_title": "1a. Importera karaktärer",
         "char_imports_body": "**`/importsheet` | `!importsheet` <url>**\nLänka ditt Google Sheet (SWN, WWN eller CWN). Det läser in stats och aktiverar synk!\n\n**`/importjson` | `!importjson` <url>**\nImportera från en rå JSON-URL (snabbaste sättet att synka *characterswithoutnumber.app*).\n\n**`/update` | `!update`**\nSynkronisera omedelbart din aktiva karaktärs statistik från dess käll-URL.\n\n**`/link` | `!link` <url>**\nKoppla din karaktär till en bestående URL (JSON eller Google Sheet) för enkel synkronisering.\n\n**JSON-filuppladdning**\nDra och släpp din `.json`-exportfil direkt i chatten. Boten hanterar det automatiskt!\n\n**`/sheet` | `!sheet` | `/sc` | `/sf`**\nVisa din karaktär. **`/sc`** för stridsvy, **`/sf`** för komplett vy.",
         "char_mgmt_title": "1b. Hantera karaktär",
-        "char_mgmt_body": "**`/switchchar` | `!switchchar` <namn>**\nByt mellan dina importerade karaktärer.\n\n**`/awardxp` | `!awardxp` <mängd>**\nGe XP till din aktiva karaktär.\n\n**`/swn`, `/wwn`, `/cwn`**\nSkapa en slumpmässig level 1-karaktär för systemet direkt.\n\n**`/threshold` | `/threshold_wizard`**\nSlå 3d6 för grundegenskaper i ordning, eller använd den interaktiva guiden!",
+        "char_mgmt_body": "**`/switchchar` | `!switchchar` <namn>**\nByt mellan dina importerade karaktärer.\n\n**`/awardxp` | `!awardxp` <mängd>**\nGe XP till din aktiva karaktär.\n\n**`/swnc`, `/wwn`, `/cwn`**\nSkapa en slumpmässig level 1-karaktär för systemet direkt.\n\n**`/threshold` | `/threshold_wizard`**\nSlå 3d6 för grundegenskaper i ordning, eller använd den interaktiva guiden!",
         "rolling_title": "2. Slå tärning & Strid",
         "rolling_body": "**`/attack` | `!attack` [vapen]**\nSlår 1d20 för attack. Lägger till bonusar automatiskt från ditt blad!\n\n**`/skill` | `!skill` [färdighetsnamn]**\nSlår 2d6 färdighetsslag. (t.ex. `!notice`, `!skill notice dexterity`).\n\n**`/roll` | `!roll` <uttryck> [kommentar]**\nSlå vanliga tärningar (t.ex. `!roll 1d20+2`, `!roll 6d20 2d20`). Stödjer flera uttryck!\n↳ *Diplomat Focus:* Använd `d` i slutet (t.ex. `!roll 2d6d`) för att slå om ettor!\n\n**`/3d6dr` | `!3d6dr`** / **`/4d6dr` | `!4d6dr`**\nSpecialslag som automatiskt tar bort den lägsta eller de två lägsta tärningarna.\n\n**`/multiroll` | `!multiroll` <antal> <uttryck>**\nSlå samma uttryck flera gånger (t.ex. `!multiroll 2 3d6`).",
         "tools_title": "3. Referens & Verktyg",

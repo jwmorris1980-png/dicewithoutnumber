@@ -31,6 +31,7 @@ log = logging.getLogger(__name__)
 _DEFAULT_URL = "http://127.0.0.1:8001"
 CATALOG_URL = os.environ.get("IMAGE_CATALOG_URL", _DEFAULT_URL).rstrip("/")
 GOOGLE_SEARCH_URL = "https://www.googleapis.com/customsearch/v1"
+SERPAPI_IMAGES_URL = "https://serpapi.com/search.json"
 
 
 class ImageCatalogService:
@@ -193,6 +194,9 @@ class ImageCatalogService:
         Results are candidates, not approved catalog entries, because Google
         results do not prove redistribution rights.
         """
+        provider_result = await self._search_serpapi_image(query, map_result=True)
+        if provider_result:
+            return provider_result
         api_key = os.getenv("GOOGLE_CUSTOM_SEARCH_API_KEY", "").strip()
         cx = os.getenv("GOOGLE_CUSTOM_SEARCH_CX", "").strip()
         if not api_key or not cx:
@@ -235,6 +239,95 @@ class ImageCatalogService:
             cache.setdefault("results", {})[normalized] = candidate
         _write_json(cache_path, cache)
         return candidate
+
+    async def search_google_image(self, query: str) -> Optional[dict]:
+        """Return a SafeSearch-enabled image result, without requiring Google keys."""
+        provider_result = await self._search_serpapi_image(query)
+        if provider_result:
+            return provider_result
+        api_key = os.getenv("GOOGLE_CUSTOM_SEARCH_API_KEY", "").strip()
+        cx = os.getenv("GOOGLE_CUSTOM_SEARCH_CX", "").strip()
+        if not api_key or not cx:
+            return await self._search_openverse_image(query)
+
+        cache_path = _google_cache_path()
+        cache = _read_json(cache_path)
+        day = time.strftime("%Y-%m-%d", time.gmtime())
+        usage = cache.setdefault("usage", {})
+        used_today = int(usage.get(day, 0))
+        daily_limit = int(os.getenv("GOOGLE_CUSTOM_SEARCH_DAILY_LIMIT", "90"))
+        if used_today >= daily_limit:
+            return None
+
+        normalized = " ".join(str(query or "").lower().split())
+        cached = (cache.get("image_results") or {}).get(normalized)
+        if cached:
+            return cached
+
+        params = {
+            "key": api_key,
+            "cx": cx,
+            "q": query,
+            "searchType": "image",
+            "safe": "active",
+            "num": "5",
+        }
+        try:
+            session = await self._get_session()
+            async with session.get(GOOGLE_SEARCH_URL, params=params) as resp:
+                resp.raise_for_status()
+                items = (await resp.json()).get("items", [])
+        except Exception as exc:
+            log.warning("Google image search failed: %s", exc)
+            return None
+
+        usage[day] = used_today + 1
+        candidate = _google_image_candidate(items)
+        if candidate:
+            cache.setdefault("image_results", {})[normalized] = candidate
+        _write_json(cache_path, cache)
+        return candidate
+
+    async def _search_serpapi_image(self, query: str, map_result: bool = False) -> Optional[dict]:
+        """Retrieve Google Images results through SerpApi."""
+        # Accept the earlier variable name temporarily so an existing private
+        # key can be migrated without a service interruption.
+        api_key = os.getenv("SERPAPI_API_KEY", "").strip() or os.getenv("SERPER_API_KEY", "").strip()
+        if not api_key:
+            return None
+        search_query = query
+        if map_result:
+            search_query = f"{query} top down battlemap -animated -gif -background -wallpaper".strip()
+        try:
+            session = await self._get_session()
+            async with session.get(
+                SERPAPI_IMAGES_URL,
+                params={"engine": "google_images", "q": search_query, "api_key": api_key, "safe": "active"},
+            ) as resp:
+                resp.raise_for_status()
+                items = (await resp.json()).get("images_results", [])
+        except Exception as exc:
+            log.warning("SerpApi image search failed: %s", exc)
+            return None
+        return _serpapi_image_candidate(items, map_result=map_result, query=query)
+
+    async def _search_openverse_image(self, query: str) -> Optional[dict]:
+        """Find a directly displayable, openly licensed fallback image."""
+        params = {
+            "q": query,
+            "license": "cc0,pdm,by,by-sa",
+            "page_size": 20,
+            "mature": "false",
+        }
+        try:
+            session = await self._get_session()
+            async with session.get("https://api.openverse.org/v1/images/", params=params) as resp:
+                resp.raise_for_status()
+                items = (await resp.json()).get("results", [])
+        except Exception as exc:
+            log.warning("Openverse image search failed: %s", exc)
+            return None
+        return _openverse_image_candidate(items)
 
     async def get_by_id(self, image_id: str) -> Optional[dict]:
         """Fetch a specific image by ID."""
@@ -419,4 +512,78 @@ def _google_map_candidate(items: list[dict], query: str) -> Optional[dict]:
             "system": ["General RPG"],
             "tags": [query, "google-candidate", "needs-review"],
         }
+    return None
+
+
+def _google_image_candidate(items: list[dict]) -> Optional[dict]:
+    for item in items:
+        image_url = str(item.get("link") or "")
+        if not ImageCatalogService.displayable_image_url({"url": image_url}):
+            continue
+        return {
+            "name": str(item.get("title") or "Google image result"),
+            "image_url": image_url,
+            "source_page": str(item.get("image", {}).get("contextLink") or item.get("displayLink") or ""),
+            "provider": "Google image",
+        }
+    return None
+
+
+def _openverse_image_candidate(items: list[dict]) -> Optional[dict]:
+    for item in items:
+        image_url = ImageCatalogService.displayable_image_url(item)
+        license_code = str(item.get("license") or "").lower()
+        if not image_url or license_code not in {"cc0", "pdm", "by", "by-sa"}:
+            continue
+        return {
+            "name": str(item.get("title") or "Openly licensed image"),
+            "image_url": image_url,
+            "source_page": str(item.get("foreign_landing_url") or ""),
+            "provider": "Openverse",
+        }
+    return None
+
+
+def _serpapi_image_candidate(
+    items: list[dict], map_result: bool = False, query: str = ""
+) -> Optional[dict]:
+    requested = {
+        word for word in re.findall(r"[a-z0-9]+", str(query).lower())
+        if word not in {
+            "a", "an", "the", "of", "map", "maps", "rpg", "battle", "battlemap",
+            "please", "show", "find", "give", "me",
+        }
+    }
+    for item in items:
+        image_url = str(item.get("original") or "")
+        if not ImageCatalogService.displayable_image_url({"url": image_url}):
+            continue
+        title = str(item.get("title") or "Google Images result")
+        source_page = str(item.get("link") or "")
+        if map_result:
+            source = str(item.get("source") or "")
+            haystack = f"{title} {source} {source_page}".lower()
+            words = set(re.findall(r"[a-z0-9]+", haystack))
+            if any(term in haystack for term in (
+                "youtube", "youtu.be", "music", "soundtrack", "ambience", "playlist", "video",
+                "animated", "animation", "digital fantasy art", "background", "wallpaper",
+                "illustration", "concept art",
+            )):
+                continue
+            if not any(term in haystack for term in (
+                "battle map", "battlemap", "rpg map", "vtt", "dungeon map", "encounter map",
+                "floor plan", "floorplan",
+            )):
+                continue
+            if requested and not requested.intersection(words):
+                continue
+            return {
+                "id": f"serpapi-map-{abs(hash(image_url))}", "type": "map", "name": title,
+                "description": "Google Images result returned by SerpApi.", "url": image_url,
+                "thumbnail_url": str(item.get("thumbnail") or image_url), "source_page": source_page,
+                "artist": str(item.get("source") or "Unknown creator"), "license": "Check source",
+                "license_url": "", "attribution": "Google Images result via SerpApi. Check the source before reuse.",
+                "system": ["General RPG"], "tags": ["serpapi", "google-images"],
+            }
+        return {"name": title, "image_url": image_url, "source_page": source_page, "provider": "Google Images via SerpApi"}
     return None

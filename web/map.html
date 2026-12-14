@@ -56,18 +56,18 @@
         }
 
         .theme-default { --theme-bg: #1e1f22; --theme-grid: rgba(255,255,255,0.1); }
-        .theme-forest { --theme-bg: #2d3e2d; --theme-grid: rgba(255,255,255,0.2); --theme-image: url('/assets/map_forest_new.png'); }
-        .theme-cave { --theme-bg: #1a1a1a; --theme-grid: rgba(255,255,255,0.15); --theme-image: url('/assets/map_cave_new.png'); }
-        .theme-desert { --theme-bg: #4a3728; --theme-grid: rgba(255,255,255,0.2); --theme-image: url('/assets/map_desert_new.png'); }
+        .theme-forest { --theme-bg: #2d3e2d; --theme-grid: rgba(255,255,255,0.2); --theme-image: url('/static/assets/map_forest_new.png'); }
+        .theme-cave { --theme-bg: #1a1a1a; --theme-grid: rgba(255,255,255,0.15); --theme-image: url('/static/assets/map_cave_new.png'); }
+        .theme-desert { --theme-bg: #4a3728; --theme-grid: rgba(255,255,255,0.2); --theme-image: url('/static/assets/map_desert_new.png'); }
         
-        .theme-cyberpunk { --theme-bg: #0d0914; --theme-grid: rgba(255,0,255,0.2); --theme-image: url('/assets/map_cyberpunk_1773887614197.png'); }
-        .theme-starship { --theme-bg: #11141f; --theme-grid: rgba(0,255,255,0.15); --theme-image: url('/assets/map_starship_1773887640903.png'); }
-        .theme-alien { --theme-bg: #0a1f18; --theme-grid: rgba(100,255,100,0.15); --theme-image: url('/assets/map_alien_ruins_1773887666120.png'); }
-        .theme-lab { --theme-bg: #dbe4ee; --theme-grid: rgba(0,100,255,0.15); --theme-image: url('/assets/map_science_lab_1773887705015.png'); }
+        .theme-cyberpunk { --theme-bg: #0d0914; --theme-grid: rgba(255,0,255,0.2); --theme-image: url('/static/assets/map_cyberpunk_1773887614197.png'); }
+        .theme-starship { --theme-bg: #11141f; --theme-grid: rgba(0,255,255,0.15); --theme-image: url('/static/assets/map_starship_1773887640903.png'); }
+        .theme-alien { --theme-bg: #0a1f18; --theme-grid: rgba(100,255,100,0.15); --theme-image: url('/static/assets/map_alien_ruins_1773887666120.png'); }
+        .theme-lab { --theme-bg: #dbe4ee; --theme-grid: rgba(0,100,255,0.15); --theme-image: url('/static/assets/map_science_lab_1773887705015.png'); }
         .theme-dungeon { 
             --theme-bg: #1a1a1a; 
             --theme-accent: #f87171;
-            --theme-image: url('/assets/map_dungeon_dark_1773831825631.png');
+            --theme-image: url('/static/assets/map_dungeon_dark_1773831825631.png');
         }
 
         /* Generic theme for custom uploads */
@@ -587,6 +587,9 @@
         }
         .voice-toggle-btn.active { background: var(--accent-blue); color: white; border: none; }
     </style>
+<link rel="stylesheet" href="/static/tabletop.css?v=2">
+<script src="/static/table-voice.js?v=1"></script>
+<script src="/static/heroic4e.js" defer></script>
 </head>
 <body class="theme-default">
     <div id="status-panel" style="position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 9999; padding: 10px 20px; border-radius: 8px; color: white; display: none; font-weight: bold; pointer-events: none;"></div>
@@ -594,7 +597,7 @@
         <div id="sidebar">
             <div id="sidebar-drag-handle" title="Drag to move">≡</div>
             <div class="tabs-header" style="display: flex; align-items: center; flex-wrap: wrap;">
-                <button class="tab-btn active" id="tab-tokens-btn" aria-label="Players Tab">♟️ Players</button>
+                <button class="tab-btn active" id="tab-tokens-btn" aria-label="Players Tab">Tabletop</button>
                 <button class="tab-btn" id="tab-chat-btn" aria-label="Chat Tab">💬 Chat</button>
                 <button id="btn-voice-toggle" class="voice-toggle-btn" aria-label="Toggle Voice Control Hints">
                     <i class="fas fa-comment-dots"></i> Voice mode
@@ -609,22 +612,25 @@
             <script type="text/javascript" src="//translate.google.com/translate_a/element.js?cb=googleTranslateElementInit"></script>
 
             <!-- Tokens Tab -->
+            <section class="table-voice" aria-label="Table voice"><h2>Table voice</h2><p id="voice-status" role="status">Talk here while you play. Up to 8 players.</p><div class="voice-actions"><button id="voice-join">Join voice</button><button id="voice-mute" aria-pressed="false" hidden>Mute</button><button id="voice-leave" hidden>Leave</button></div><ul id="voice-people"></ul><div id="voice-audio"></div></section>
             <div id="tokens-tab-content" style="display: flex; flex-direction: column; gap: 20px; flex: 1; overflow-y: auto; overflow-x: hidden; padding-bottom: 20px; min-height: 0;">
                 <div>
-                    <div class="section-label">Theme</div>
+                    <div class="section-label">Choose a map</div>
+                    <div id="map-library" class="map-library"></div>
                     <select id="theme-select">
                         <option value="default">Space / Void</option>
-                        <option value="starship">Starship Bridge (AI)</option>
-                        <option value="cyberpunk">Neon Cyberpunk (AI)</option>
-                        <option value="alien">Alien Ruins (AI)</option>
-                        <option value="dungeon">📜 Stone Dungeon (Builder)</option>
-                        <option value="forest">Mystic Forest (AI)</option>
+                        <option value="starship">Starship Bridge</option>
+                        <option value="cyberpunk">Neon Cyberpunk</option>
+                        <option value="alien">Alien Ruins</option>
+                        
+                        <option value="forest">Mystic Forest</option>
                         <option value="cave">Cave</option>
                         <option value="desert">Desert</option>
-                        <option value="lab">Science Lab (AI)</option>
+                        <option value="lab">Science Lab</option>
                     </select>
                 </div>
 
+                <details class="extra-tools"><summary>More tools</summary>
                 <div>
                     <div class="section-label">Grid Mode</div>
                     <div class="toggle-group">
@@ -656,11 +662,12 @@
                     </div>
                 </div>
 
+                </details>
                 <div class="action-buttons" style="display: flex; flex-direction: column; gap: 8px;">
                     <button class="action-btn" id="btn-add-token" aria-label="Add Character" style="background: rgba(100, 100, 255, 0.2); border: 1px solid rgba(100, 100, 255, 0.4); color: #88f; padding: 10px; border-radius: 8px; cursor: pointer; font-weight: 600;">+ Add Character</button>
                     <span class="voice-hint">[Say: Click Add Character]</span>
 
-                    <button class="action-btn" id="btn-update-map" aria-label="Update Map" style="background: rgba(100, 255, 100, 0.1); border: 1px solid rgba(100, 255, 100, 0.3); color: #8f8; padding: 10px; border-radius: 8px; cursor: pointer; font-weight: 600;">🗺️ Update Map</button>
+                    <button class="action-btn" id="btn-update-map" aria-label="Update Map" style="background: rgba(100, 255, 100, 0.1); border: 1px solid rgba(100, 255, 100, 0.3); color: #8f8; padding: 10px; border-radius: 8px; cursor: pointer; font-weight: 600;">Upload your own map</button>
                     <span class="voice-hint">[Say: Click Update Map]</span>
 
                     <button class="action-btn" id="btn-clear-drawings" aria-label="Clear Drawings" style="background: rgba(255, 100, 100, 0.1); border: 1px solid rgba(255, 100, 100, 0.3); color: #f88; padding: 10px; border-radius: 8px; cursor: pointer; font-weight: 600;">🪄 Clear Drawings</button>
@@ -668,7 +675,7 @@
                 </div>
 
                 <div id="bench-section" style="flex:1; display:flex; flex-direction:column; min-height:0;">
-                    <div class="section-label">Reinforcements</div>
+                    <div class="section-label">Characters · drag onto the map</div>
                     <div id="bench" style="overflow-y:auto; flex:1; min-height: 100px;">
                         <!-- Unplaced tokens go here -->
                     </div>
@@ -732,7 +739,7 @@
     <!-- Update Map Modal -->
     <div class="modal-overlay" id="map-modal">
         <div class="modal">
-            <h2>🗺️ Update Map</h2>
+            <h2>Upload your own map</h2>
             <div style="margin-bottom: 15px;">
                 <label style="display:block; margin-bottom:5px;">Image URL (Direct or Google Drive)</label>
                 <input type="text" id="map-url-input" placeholder="https://..." style="width:100%; padding:10px; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.1); border-radius:5px; color:white;">
@@ -793,7 +800,7 @@
                     </div>
                     
                     <div class="checkbox-wrap" style="margin-top: 15px;">
-                        <input type="checkbox" id="add-enemy" checked> <label style="display:inline; margin:0">Enemy</label>
+                        <input type="checkbox" id="add-enemy"> <label style="display:inline; margin:0">Enemy</label>
                     </div>
                 </div>
             </div>
@@ -848,8 +855,8 @@
         // Global State & Three.js Vars
         let discordSdk = null;
         const searchParams = new URLSearchParams(window.location.search);
-        let guildId = searchParams.get('guild_id');
-        let channelId = searchParams.get('channel_id');
+        let guildId = standaloneGame ? '0' : searchParams.get('guild_id');
+        let channelId = standaloneGame || searchParams.get('channel_id');
         let activeChannelId = channelId;
         let currentTheme = 'default';
         let currentMode = 'move';
@@ -862,7 +869,7 @@
         let activeDragToken3D = null;
         let activeDragToken2D = null;
         let isDragging = false;
-        let currentView = '3d';
+        let currentView = '2d';
         let lastThemeChangeTime = 0;
         const GRID_SIZE = 50;
         let mapScale = 1.0;
@@ -936,32 +943,44 @@
 
         function showConnectionRequired() {
             document.body.innerHTML = `
-                <div style="height:100vh; display:flex; flex-direction:column; align-items:center; justify-content:center; background:#121417; color:white; font-family:Inter,sans-serif; text-align:center; padding:20px;">
-                    <div style="width: 80px; height: 80px; background: rgba(88, 101, 242, 0.1); border-radius: 20px; display: flex; align-items: center; justify-content: center; margin-bottom: 24px;">
-                        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#5865f2" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon><line x1="8" y1="2" x2="8" y2="18"></line><line x1="16" y1="6" x2="16" y2="22"></line></svg>
-                    </div>
-                    <h1 style="font-family:Outfit; font-size:2rem; margin-bottom:10px;">Tactical Map Connection Required</h1>
-                    <p style="font-size:1.1rem; max-width:500px; line-height:1.6; opacity: 0.8; margin-bottom: 40px;">To see your tokens and grid, please use the <b>/map</b> command in your Discord server.</p>
-                    
-                    <div style="padding:32px; background:rgba(255,255,255,0.03); border-radius:24px; border:1px solid rgba(255,255,255,0.08); width: 100%; max-width: 450px; box-shadow: 0 10px 30px rgba(0,0,0,0.3);">
-                        <p style="opacity:0.6; font-size:0.9rem; margin-bottom: 20px; font-weight: 500;">OR CONNECT MANUALLY</p>
-                        <div style="display: flex; flex-direction: column; gap: 12px;">
-                            <input type="text" id="manual-guild-id" placeholder="Paste Server ID here..." 
-                                style="flex: 1; padding: 14px 18px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.1); background: rgba(0,0,0,0.4); color: white; outline: none; transition: border-color 0.2s;"
-                                onfocus="this.style.borderColor='#5865f2'" onblur="this.style.borderColor='rgba(255,255,255,0.1)'"
-                                onkeydown="if(event.key==='Enter') window.location.search = '?guild_id=' + this.value">
-                            <button onclick="window.location.search = '?guild_id=' + document.getElementById('manual-guild-id').value" 
-                                style="background: #5865f2; color: white; border: none; padding: 14px; border-radius: 12px; cursor: pointer; font-weight: 700; transition: background 0.2s; font-size: 1rem;">
-                                Connect to Grid
-                            </button>
-                        </div>
-                    </div>
-                    
-                    <div style="margin-top: 40px;">
-                        <a href="/" style="color: #5865f2; text-decoration: none; font-weight: 600; font-size: 0.9rem;">← Back to Home</a>
-                    </div>
-                </div>
-            `;
+                <main class="table-entry">
+                  <a href="/" class="entry-back">← DICEwithoutNumber</a>
+                  <div class="entry-layout"><section>
+                    <h1>Your table.<br>Your friends.<br>One place.</h1>
+                    <p class="entry-lead">Maps, character tokens, and live microphone chat. Open your table, then press <strong>Join voice</strong> to talk.</p>
+                    <a id="resume-table" class="entry-primary" hidden>Return to your table →</a>
+                    <form id="join-table-form" class="entry-join">
+                      <label for="table-link">Have your personal table link?</label>
+                      <div><input id="table-link" type="url" placeholder="Paste your table link" required><button class="entry-primary">Open table →</button></div>
+                      <p id="entry-error" role="alert"></p>
+                    </form>
+                    <details class="entry-guide" open><summary>First time? Get your table link</summary>
+                      <ol><li>Open your game’s text channel in Discord.</li><li>Type <code>/tracker map</code> and choose <strong>Open Interactive Map</strong>.</li><li>On the website, press <strong>Join voice</strong> and allow your microphone.</li></ol>
+                      <p>Each player uses their own link from <code>/tracker map</code>. After that, you play and talk here.</p>
+                      <a href="https://discord.com/channels/@me" target="_blank" rel="noopener">Open Discord →</a>
+                    </details>
+                  </section><aside class="entry-preview" aria-label="Tabletop features">
+                    <img src="/static/assets/map_forest_new.png" alt="A ready-to-play forest battlemap">
+                    <div><h2>Ready when your group is.</h2><p>Preloaded maps · Character avatars · Join, mute, leave</p><p>No extra voice account. Your microphone stays off until you join.</p></div>
+                  </aside></div>
+                </main>`;
+            const last = sessionStorage.getItem('dice_last_table');
+            if (last && sessionStorage.getItem('dice_access_token')) {
+                const link = document.getElementById('resume-table');
+                const url = new URL(last, location.origin);
+                if (url.origin === location.origin && url.pathname === '/map') { link.href = url.href; link.hidden = false; }
+            }
+            document.getElementById('join-table-form').onsubmit = event => {
+                event.preventDefault();
+                try {
+                    const url = new URL(document.getElementById('table-link').value);
+                    if (url.origin !== location.origin || url.pathname !== '/map' ||
+                        !/^\d+$/.test(url.searchParams.get('guild_id') || '') ||
+                        !/^\d+$/.test(url.searchParams.get('channel_id') || '') ||
+                        !(new URLSearchParams(url.hash.slice(1)).get('access_token') || url.searchParams.get('access_token'))) throw new Error();
+                    location.assign(url.href);
+                } catch (_) { document.getElementById('entry-error').textContent = 'Paste your complete personal table link from /tracker map in Discord.'; }
+            };
         }
 
         /* SDK handled above */
@@ -1235,6 +1254,7 @@
 
         function animate() {
             requestAnimationFrame(animate);
+            if (currentView !== '3d' || document.hidden) return;
             if (controls) {
                 try { controls.update(); } catch(e) {}
             }
@@ -1601,7 +1621,13 @@
                 
                 const response = await fetch(url);
                 const data = await response.json();
+                if (standaloneGame && data.game_name) {
+                    document.getElementById('game-room-title').textContent = data.game_name;
+                    document.getElementById('game-room-code').textContent = 'Invite code: ' + data.join_code;
+                }
+                if (standaloneGame && !response.ok) { showStatus(data.error || 'Unable to open this game.', 'error'); return; }
 
+                window.dispatchEvent(new CustomEvent('dice:state', {detail: data}));
                 if (data.active_channel_id && !activeChannelId) {
                     activeChannelId = data.active_channel_id;
                     const select = document.getElementById('channel-select');
@@ -1655,7 +1681,7 @@
                     const drawingKeys = new Set(data.drawings.map(d => `block-${d.x}-${d.y}`));
                     // Remove blocks no longer in data
                     const toRemove = [];
-                    scene.children.forEach(child => {
+                    (scene ? scene.children : []).forEach(child => {
                         if (child.name && child.name.startsWith('block-') && !drawingKeys.has(child.name)) {
                             toRemove.push(child);
                         }
@@ -1823,7 +1849,7 @@
             scene.background = new THREE.Color(bgColor);
             
             // Clear old 3D walls
-            scene.children.forEach(child => {
+            (scene ? scene.children : []).forEach(child => {
                 if (child.userData.isWall) scene.remove(child);
             });
 
@@ -2438,6 +2464,12 @@
         }
 
         const tokenImages = [
+            {name: 'Knight', url: '/static/assets/token_portraits/warrior-knight.png'},
+            {name: 'Forest warrior', url: '/static/assets/token_portraits/warrior-forest-vigil.png'},
+            {name: 'Paladin', url: '/static/assets/token_portraits/human-paladin.png'},
+            {name: 'Goblin', url: '/static/assets/token_portraits/goblin-artificer.png'},
+            {name: 'Dragon', url: '/static/assets/token_portraits/dragon-blue.png'},
+            {name: 'Specter', url: '/static/assets/token_portraits/undead-specter.png'},
             { name: 'Soldier', url: '/static/assets/token_soldier.png' },
             { name: 'Hacker', url: '/static/assets/token_hacker.png' },
             { name: 'Pilot', url: '/static/assets/token_pilot.png' },
@@ -2455,11 +2487,37 @@
         function setupGallery(id) {
             const gallery = document.getElementById(id);
             tokenImages.forEach(img => {
-                const item = document.createElement('div');
+                const item = document.createElement('button');
+                item.type = 'button';
+                item.title = img.name;
+                item.setAttribute('aria-label', img.name);
                 item.className = 'gallery-item';
                 item.style.backgroundImage = `url('${img.url}')`;
                 item.onclick = () => selectGalleryItem(item, img.url);
                 gallery.appendChild(item);
+            });
+        }
+
+        function setupMapLibrary() {
+            document.querySelector('.extra-tools').append(document.getElementById('btn-clear-drawings'));
+            const scenes = [
+                ['forest', 'Forest', 'map_forest_new.png'],
+                ['cave', 'Cave', 'map_cave_new.png'],
+                ['desert', 'Desert', 'map_desert_new.png'],
+                ['starship', 'Starship', 'map_starship_1773887640903.png'],
+                ['cyberpunk', 'City', 'map_cyberpunk_1773887614197.png'],
+                ['lab', 'Lab', 'map_science_lab_1773887705015.png'],
+            ];
+            const library = document.getElementById('map-library');
+            scenes.forEach(([theme, name, file]) => {
+                const button = document.createElement('button');
+                button.type = 'button'; button.className = 'map-choice';
+                const image = document.createElement('img');
+                image.src = '/static/assets/' + file; image.alt = ''; image.loading = 'lazy';
+                const label = document.createElement('span'); label.textContent = name;
+                button.append(image, label);
+                button.onclick = () => { changeTheme(theme); document.getElementById('theme-select').value = theme; };
+                library.append(button);
             });
         }
 
@@ -2875,6 +2933,9 @@
                 return;
             }
             
+            if (guildId && channelId && sessionStorage.getItem('dice_access_token')) {
+                sessionStorage.setItem('dice_last_table', '/map?guild_id=' + encodeURIComponent(guildId) + '&channel_id=' + encodeURIComponent(channelId));
+            }
             window.initStarted = true;
             if (loadingStatus) loadingStatus.textContent = "Setting up interface...";
             
@@ -2883,6 +2944,14 @@
             const mapArea = document.getElementById('map-area');
             if (!mapArea) return;
 
+            if (standaloneGame) {
+                const roomBar = document.createElement('div'); roomBar.className = 'standalone-room';
+                roomBar.innerHTML = '<a href="/play">← My games</a><strong id="game-room-title">Loading game…</strong><span id="game-room-code"></span>';
+                document.getElementById('sidebar').prepend(roomBar);
+                document.getElementById('chat-input').placeholder = 'Message or /roll 2d6+3';
+                document.getElementById('load-pc-select').previousElementSibling?.setAttribute('hidden','');
+                document.getElementById('load-pc-select').hidden = true;
+            }
             init2D();
             setupGallery('add-token-gallery');
             
@@ -3071,20 +3140,10 @@
             setMode('move');
             updateMapTransform();
             
-            console.log("Initializing 3D...");
-            if (typeof THREE !== 'undefined') {
-                try { 
-                    init3D(); 
-                } catch(e) { 
-                    console.error("3D init failed:", e); 
-                    remoteLog('ERROR', `3D Init Failed: ${e.message}`);
-                    setView('2d');
-                }
-            } else {
-                remoteLog('WARN', 'Three.js not found, falling back to 2D');
-                setView('2d');
-            }
-            
+            setView('2d');
+            window.setupTableVoice();
+            setupMapLibrary();
+
             // Hide loading screen after a small delay to ensure rendering started
             setTimeout(() => {
                 const loading = document.getElementById('loading-screen');

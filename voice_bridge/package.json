@@ -1,0 +1,14 @@
+{
+  "name": "storyteller-voice-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@discordjs/voice": "latest",
+    "discord.js": "latest",
+    "dotenv": "latest",
+    "ffmpeg-static": "latest",
+    "opusscript": "latest",
+    "prism-media": "latest"
+  }
+}

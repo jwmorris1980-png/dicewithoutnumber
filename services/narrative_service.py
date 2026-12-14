@@ -1,6 +1,11 @@
-import google.generativeai as genai
+try:
+    import google.generativeai as genai
+except ImportError:
+    genai = None
 import os
 import sys
+import json
+from urllib.request import Request, urlopen
 sys.path.insert(0, 'd:\\Discord bot')
 from game_data import SYSTEM_SPECS, create_foci_validation_prompt, get_swn_background_info, create_swn_character_sequence_prompt
 from services.secret_loader import load_project_env
@@ -13,6 +18,9 @@ class NarrativeService:
         self.provider = os.getenv("AI_PROVIDER", "gemini").lower()
         self.gemini_key = os.getenv("GOOGLE_API_KEY")
         self.groq_key = os.getenv("GROQ_API_KEY")
+        self.ollama_url = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+        self.ollama_model = os.getenv("OLLAMA_MODEL", "qwen3.5:4b")
+        self.ollama_history = []
         
         self.gemini_chat = None
         self.groq_client = None
@@ -41,7 +49,7 @@ class NarrativeService:
         )
 
         # Initialize Gemini if key exists
-        if self.gemini_key:
+        if self.gemini_key and genai:
             try:
                 genai.configure(api_key=self.gemini_key)
                 self.gemini_model = genai.GenerativeModel(
@@ -69,8 +77,39 @@ class NarrativeService:
         # Rules data
         self.rules = {}
 
-        if not self.gemini_chat and not self.groq_client:
-            print("Warning: No AI providers configured (Gemini or Groq). Narrative Engine will fail.")
+        if self.provider == "ollama":
+            print(f"Ollama primary engine configured ({self.ollama_model}).")
+        elif not self.gemini_chat and not self.groq_client:
+            print("Warning: No cloud AI providers configured; Ollama remains available.")
+
+    def _call_ollama(self, full_prompt, include_history=True):
+        messages = [{"role": "system", "content": self.system_instruction}]
+        if include_history:
+            messages.extend(self.ollama_history)
+        messages.append({"role": "user", "content": full_prompt})
+        payload = json.dumps({
+            "model": self.ollama_model,
+            "messages": messages,
+            "stream": False,
+            "think": False,
+            "options": {"temperature": 0.7, "num_predict": 1024},
+        }).encode("utf-8")
+        request = Request(
+            f"{self.ollama_url}/api/chat",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(request, timeout=180) as response:
+            result = json.loads(response.read())
+        response_text = result["message"]["content"].strip()
+        if include_history:
+            self.ollama_history.extend([
+                {"role": "user", "content": full_prompt},
+                {"role": "assistant", "content": response_text},
+            ])
+            self.ollama_history = self.ollama_history[-10:]
+        return response_text
 
     def _get_game_lock_instruction(self, active_game):
         """
@@ -135,6 +174,12 @@ class NarrativeService:
         # Contextualize input
         base_prompt = f"Player '{player_name}' says: {player_input}"
         full_prompt = "\n\n".join(context_blocks + [base_prompt])
+
+        if self.provider == "ollama":
+            try:
+                return self._call_ollama(full_prompt)
+            except Exception as e:
+                print(f"Ollama request failed: {e}; falling back to cloud providers.")
 
         # Try Groq if it's the preferred provider or if Gemini is unavailable
         if (self.provider == "groq" or not self.gemini_chat) and self.groq_client:
@@ -240,6 +285,12 @@ class NarrativeService:
             f"CRITICAL RULES - FOLLOW EXACTLY:\n1. Use ONLY {active_game} rules and mechanics\n2. All character options must come DIRECTLY from the official rulebook\n"
             f"3. All skills must come from the rulebook\n4. All classes must come from the rulebook\n5. Do NOT use rules from other systems\n"
         )
+
+        if self.provider == "ollama":
+            try:
+                return self._call_ollama(prompt, include_history=False)
+            except Exception as e:
+                print(f"Ollama character generation failed: {e}; falling back to cloud providers.")
         
         # Try Groq if preferred
         if self.provider == "groq" and self.groq_client:
@@ -257,7 +308,7 @@ class NarrativeService:
                 print(f"Groq character generation failed: {e}")
 
         # Default to Gemini
-        if self.gemini_key:
+        if self.gemini_key and genai:
             try:
                 fresh_model = genai.GenerativeModel(
                     model_name='gemini-2.0-flash',
@@ -275,6 +326,7 @@ class NarrativeService:
         Resets the conversation history.
         """
         self.groq_history = []
+        self.ollama_history = []
         if self.gemini_chat:
             self.gemini_chat = self.gemini_model.start_chat(history=[])
             return "Campaign memory wiped. Starting fresh."

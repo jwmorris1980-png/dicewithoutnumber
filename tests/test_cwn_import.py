@@ -1,4 +1,5 @@
 import csv
+from pathlib import Path
 import io
 import re
 
@@ -163,7 +164,8 @@ def fetch_and_parse_sheet(text: str):
     return char_data
 
 def test_import():
-    with open('c:/Users/Yeyian PC/OneDrive/Desktop/DICEwithoutNumber/tests/gid0.csv', 'r', encoding='utf-8') as f:
+    fixture_path = Path(__file__).with_name("gid0.csv")
+    with fixture_path.open('r', encoding='utf-8') as f:
         text = f.read()
     
     data = fetch_and_parse_sheet(text)
