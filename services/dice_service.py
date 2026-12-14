@@ -44,6 +44,9 @@ class DiceService:
         # Forgiving replacements
         expression = expression.replace("million", "000000")
         replacements = {
+            # Spelled-out forms first ("4d6 drop lowest"), so they don't leave a stray word behind.
+            "keep highest": "kh", "keep high": "kh", "keep lowest": "kl", "keep low": "kl",
+            "drop lowest": "dl", "drop low": "dl", "drop highest": "dh", "drop high": "dh",
             "keephighest": "kh", "keephigh": "kh", "keep": "kh",
             "droplowest": "dl", "droplow": "dl", "drop": "dl",
             "drophighest": "dh", "drophigh": "dh",
@@ -80,7 +83,8 @@ class DiceService:
         
         # 4. Find all terms and track where the dice expression ends
         # Support k/d as well as kh/dl/etc.
-        term_pattern = re.compile(r'([+-]?)\s*(?:(\d*)d(\d+)(kh|kl|dl|dh|dr|k|d)?(\d+)?|(\d+))')
+        # A keep/drop suffix must not run into a word: "2d8 Divine Smite" is 2d8, not "2d8, drop lowest".
+        term_pattern = re.compile(r'([+-]?)\s*(?:(\d*)d(\d+)(?:(kh|kl|dl|dh|dr|k|d)(?![a-z]))?(\d+)?|(\d+))')
         
         matches = list(term_pattern.finditer(expression))
         if not matches:
@@ -95,7 +99,11 @@ class DiceService:
         dice_count_total = 0
         last_match_end = 0
 
-        for match in matches:
+        for index, match in enumerate(matches):
+            # The dice expression ends at the first gap: numbers inside a label that follows
+            # ("Fireball (DC 13 DEX)") are not part of the roll.
+            if index and match.start() != last_match_end:
+                break
             sign_str, count_str, sides_str, kd_type, kd_count_str, const_str = match.groups()
             last_match_end = match.end()
             

@@ -295,7 +295,7 @@ class DiceCog(commands.Cog):
 
         all_results_msg = ""
         apply_parts = []  # single rolls, for the "Apply to…" button
-        animation = None  # (sides, [(face, kept)], total, natural) of the first single roll, for the rolling-dice GIF
+        animation_parts = []  # up to 3 single rolls (e.g. to hit + damage) for the rolling-dice scene
 
         for sub_expr in sub_expressions:
             # Initial parse to check for in-string multiples and errors
@@ -340,7 +340,7 @@ class DiceCog(commands.Cog):
                 
             if total_executions > 1: msg += f"↳ **Grand Total:** {total_sum}\n"
             elif total_executions == 1:
-                if animation is None:
+                if len(animation_parts) < 3:
                     die = re.search(r"d(\d+)", display_expr[:end_idx], re.I)
                     if die:
                         pool = re.search(r"\(([^()]*)\)", details)
@@ -350,7 +350,11 @@ class DiceCog(commands.Cog):
                             if number:
                                 faces.append((int(number.group()), "~~" not in item))
                         natural = next((v for v, kept in faces if kept), None)
-                        animation = (int(die.group(1)), faces, total_sum, natural)
+                        raw_text = display_expr[end_idx:].strip()
+                        animation_parts.append({"label": actual_comment or raw_text,
+                                                "kind_text": f"{actual_comment or ''} {raw_text}",
+                                                "sides": int(die.group(1)), "faces": faces,
+                                                "total": total_sum, "natural": natural})
                 raw_label = display_expr[end_idx:].strip()
                 apply_parts.append({"text": f"{actual_comment or ''} {raw_label}", "label": actual_comment or raw_label,
                                     "total": total_sum, "details": details, "dice": display_expr[:end_idx]})
@@ -393,16 +397,18 @@ class DiceCog(commands.Cog):
         db = getattr(self.bot, "db", None)
         # roll_animation: "on" (wide, every die rolls across), "small" (one die in the corner) or "off".
         animation_mode = "on" if db is None else db.get_setting(f"user:{user.id}", "roll_animation", "on")
-        if animation and animation_mode != "off" and not (is_hidden and not is_int):
+        if animation_parts and animation_mode != "off" and not (is_hidden and not is_int):
             try:
                 import asyncio
                 import io
-                from services.dice_animation import roll_banner, roll_gif
-                sides, faces, total, natural = animation
+                from services.dice_animation import roll_gif, roll_scene, scene_title
+                first = animation_parts[0]
                 if animation_mode == "small":
-                    gif = await asyncio.to_thread(roll_gif, sides, total, natural)
+                    gif = await asyncio.to_thread(roll_gif, first["sides"], first["total"], first["natural"])
                 else:
-                    gif = await asyncio.to_thread(roll_banner, sides, faces, total, natural)
+                    # To hit and damage (or any parts of one roll) each get their own labelled section.
+                    title = scene_title(first["label"])
+                    gif = await asyncio.to_thread(roll_scene, animation_parts, title)
                 embed = kwargs.get("embed")
                 if embed is None and final_msg and len(final_msg) <= 4096:
                     embed, final_msg = discord.Embed(description=final_msg, color=discord.Color.blurple()), None

@@ -156,6 +156,192 @@ def roll_banner(sides, dice, total, natural=None):
     return out.getvalue()
 
 
+SCENE_W, SCENE_H = 640, 280
+SECTION_COLORS = {          # die face colour and caption colour for each kind of roll
+    'hit': ((88, 101, 242), (140, 152, 255)),
+    'damage': ((214, 72, 64), (255, 128, 112)),
+    'healing': ((46, 160, 90), (110, 220, 150)),
+    'roll': ((128, 84, 220), (186, 152, 255)),
+}
+
+
+def scene_title(label):
+    """'George: Attack: Longsword' / 'Longsword Attack' / 'Divine Smite Radiant Damage' -> the weapon or spell name."""
+    import re
+    text = str(label or '').strip()
+    parts = [p.strip() for p in text.split(':')]
+    if len(parts) > 1:
+        text = parts[-1] if parts[-1] else parts[0]
+    text = re.sub(r'\s*\(DC \d+[^)]*\)', '', text)
+    text = re.sub(r'(?i)\s+(attack|to hit|healing|heal|(\w+\s+)?damage)$', '', text).strip()
+    return '' if text.lower() in ('attack', 'damage', 'healing', 'heal') else text[:40]
+
+
+def section_kind(text):
+    text = str(text or '').lower()
+    if 'attack' in text or 'to hit' in text:
+        return 'hit'
+    if 'heal' in text:
+        return 'healing'
+    if 'damage' in text:
+        return 'damage'
+    return 'roll'
+
+
+def _sized_die(sides, number, angle, colors, size, alpha=255):
+    global SIZE
+    old, SIZE = SIZE, size
+    try:
+        tile = _frame(sides, number, angle, 1.0, colors, None)
+    finally:
+        SIZE = old
+    if alpha < 255:
+        tile.putalpha(tile.getchannel('A').point(lambda a: a * alpha // 255))
+    return tile
+
+
+def _background():
+    from PIL import ImageFilter
+    bg = Image.new('RGB', (SCENE_W, SCENE_H))
+    draw = ImageDraw.Draw(bg)
+    for y in range(SCENE_H):  # dark gradient, a little lighter in the middle like a lit table
+        k = 1 - abs(y - SCENE_H * 0.55) / SCENE_H
+        draw.line([(0, y), (SCENE_W, y)], fill=(int(22 + 16 * k), int(23 + 16 * k), int(32 + 18 * k)))
+    glow = Image.new('L', (SCENE_W, SCENE_H), 0)
+    ImageDraw.Draw(glow).ellipse([SCENE_W * 0.1, SCENE_H * 0.35, SCENE_W * 0.9, SCENE_H * 1.1], fill=40)
+    glow = glow.filter(ImageFilter.GaussianBlur(40))
+    bg.paste((70, 76, 120), mask=glow)
+    return bg
+
+
+def _glow(color, size):
+    from PIL import ImageFilter
+    layer = Image.new('RGBA', (size * 2, size * 2), color + (0,))
+    mask = Image.new('L', layer.size, 0)
+    ImageDraw.Draw(mask).ellipse([size * 0.45, size * 0.45, size * 1.55, size * 1.55], fill=190)
+    layer.putalpha(mask.filter(ImageFilter.GaussianBlur(size * 0.22)))
+    return layer
+
+
+def _centered(draw, x, y, text, font, fill, stroke=3):
+    box = draw.textbbox((0, 0), text, font=font)
+    draw.text((x - (box[2] - box[0]) / 2 - box[0], y - (box[3] - box[1]) / 2 - box[1]), text, font=font,
+              fill=fill, stroke_width=stroke, stroke_fill=(14, 14, 20))
+
+
+def roll_scene(parts, title=''):
+    """The roll as a little scene: one section per part of the roll (e.g. TO HIT and DAMAGE), side by side.
+    Each section's dice are thrown in, trail and bounce, land on their real faces with an impact ring,
+    then the section's total pops up underneath. A natural 20 to hit glows gold with CRITICAL HIT!,
+    a natural 1 goes red with NATURAL 1.
+    parts: [{'label': 'Longsword Attack', 'sides': 20, 'faces': [(16, True)], 'total': 21, 'natural': 16}]
+    Returns GIF bytes."""
+    parts = [p for p in parts if p.get('sides')][:3]
+    if not parts:
+        return b''
+    background = _background()
+    n = len(parts)
+    width = SCENE_W / n
+    rng = random.Random()
+    sections = []
+    for k, part in enumerate(parts):
+        sides = int(part['sides'])
+        faces = list(part.get('faces') or [(part['total'], True)])
+        shown = faces[:4]
+        kind = section_kind(part.get('kind_text') or part.get('label'))
+        mood = 'normal'
+        if sides == 20 and kind in ('hit', 'roll'):
+            mood = 'crit' if part.get('natural') == 20 else 'fumble' if part.get('natural') == 1 else 'normal'
+        face_color, caption_color = SECTION_COLORS[kind]
+        count = len(shown)
+        size = int(min(110, (width - 30) / count * 0.9, 130 if n == 1 else 110))
+        lane_left = width * k + (width - size * 1.15 * count) / 2
+        targets = [lane_left + size * 1.15 * i + size * 0.075 for i in range(count)]
+        floor = SCENE_H * 0.52 - size / 2
+        caption = {'hit': 'TO HIT', 'damage': 'DAMAGE', 'healing': 'HEALING'}.get(kind) or \
+            (str(part.get('label') or 'ROLL').split(':')[-1].strip().upper()[:18] or 'ROLL')
+        dice_text = f'{len(faces)}d{sides}' if len(faces) > 1 else f'd{sides}'
+        if len(faces) > count:
+            dice_text += f' ({count} shown)'
+        sections.append({'k': k, 'sides': sides, 'shown': shown, 'mood': mood, 'kind': kind, 'size': size,
+                         'face': face_color, 'caption_color': caption_color, 'targets': targets, 'floor': floor,
+                         'caption': caption, 'dice_text': dice_text, 'total': part['total'],
+                         'start': k * 0.28, 'glow': _glow((240, 178, 50) if mood == 'crit' else (220, 50, 60), size)
+                         if mood != 'normal' else None})
+    if n == 1 and title and title.upper()[:18] == sections[0]['caption']:
+        title = ''  # 'ATHLETICS' over 'ATHLETICS'
+    throw, settle = 28, 5
+    big, mid, small = _font(64 if n < 3 else 50), _font(22), _font(15)
+    frames, durations = [], []
+    history = {}
+    for f in range(throw + settle + 1):
+        t = min(1.0, f / throw)
+        after = max(0, f - throw)                      # frames since everything landed
+        canvas = background.copy()
+        draw = ImageDraw.Draw(canvas)
+        if title:
+            _centered(draw, SCENE_W / 2, 20, title.upper()[:40], mid, (220, 222, 230), 2)
+        for s in sections:
+            k, size = s['k'], s['size']
+            if k:                                       # thin divider between sections
+                x = width * k
+                draw.line([(x, 46), (x, SCENE_H - 16)], fill=(70, 74, 92), width=2)
+            span = 1 - s['start'] - 0.12
+            p_section = min(1.0, max(0.0, (t - s['start']) / span))
+            landed = p_section >= 1.0
+            cx = width * k + width / 2
+            _centered(draw, cx, 52, s['caption'], mid, s['caption_color'], 2)
+            for i, (value, kept) in enumerate(s['shown']):
+                p = min(1.0, max(0.0, (p_section - i * 0.07) / (1 - i * 0.07)))
+                if p <= 0:
+                    continue
+                ease = 1 - (1 - p) ** 3
+                x = width * k - size + (s['targets'][i] - width * k + size) * ease
+                y = s['floor'] - abs(math.sin(p * 3 * math.pi)) * (1 - p) * 60
+                spin = (1 - ease) * (7 + i) * math.pi * (1 if (i + k) % 2 else -1)
+                key = (k, i)
+                if p < 1:
+                    for back, alpha in ((2, 50), (1, 95)):          # motion trail
+                        old = history.get(key, [])
+                        if len(old) >= back:
+                            ox, oy, oa = old[-back]
+                            ghost = _sized_die(s['sides'], rng.randint(1, max(2, s['sides'])), oa,
+                                               (s['face'], (235, 238, 255)), size, alpha)
+                            canvas.paste(ghost, (int(ox), int(oy)), ghost)
+                    history.setdefault(key, []).append((x, y, spin))
+                    tile = _sized_die(s['sides'], rng.randint(1, max(2, s['sides'])), spin,
+                                      (s['face'], (235, 238, 255)), size)
+                else:
+                    if s['glow'] is not None and kept:
+                        g = s['glow']
+                        canvas.paste(g, (int(x - size / 2), int(y - size / 2)), g)
+                    colors = PALETTE[s['mood']] if s['mood'] != 'normal' and kept else (s['face'], (235, 238, 255))
+                    tile = _sized_die(s['sides'], value, 0, colors, size, 255 if kept else 105)
+                canvas.paste(tile, (int(x), int(y)), tile)
+            if landed:
+                frames_since = f - (s['start'] + span) * throw if t < 1 else (throw - (s['start'] + span) * throw) + after
+                pop = max(1.0, 1.45 - 0.15 * frames_since)          # total pops in, then settles
+                if frames_since < 4:                                # impact ring
+                    r = size * (0.6 + 0.25 * frames_since)
+                    ring_y = s['floor'] + size / 2
+                    draw.ellipse([cx - r * 1.6, ring_y - r * 0.5, cx + r * 1.6, ring_y + r * 0.5],
+                                 outline=s['caption_color'], width=max(1, 4 - int(frames_since)))
+                ink = {'crit': (250, 196, 70), 'fumble': (240, 80, 90)}.get(s['mood'], (240, 242, 255))
+                font = _font(int((64 if n < 3 else 50) * pop))
+                _centered(draw, cx, SCENE_H - 52, str(s['total']), font, ink, 4)
+                _centered(draw, cx, SCENE_H - 14, s['dice_text'], small, (150, 155, 170), 2)
+                if s['mood'] != 'normal':
+                    banner = 'CRITICAL HIT!' if s['mood'] == 'crit' else 'NATURAL 1'
+                    _centered(draw, cx, 82, banner, mid, ink, 3)
+        frames.append(canvas.convert('P', palette=Image.ADAPTIVE, colors=128))
+        last = f == throw + settle
+        durations.append(60000 if last else (45 if f < throw else 70))
+    out = io.BytesIO()
+    frames[0].save(out, format='GIF', save_all=True, append_images=frames[1:], duration=durations, loop=1,
+                   disposal=1, optimize=True)
+    return out.getvalue()
+
+
 def roll_gif(sides, result, natural=None):
     """GIF bytes: the die tumbles through random faces and lands on `result`."""
     sides = int(sides) if sides else 6
