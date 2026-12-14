@@ -73,6 +73,89 @@ def _frame(sides, number, angle, scale, colors, label):
     return image
 
 
+WIDE, TALL = 480, 210
+DIE = 150          # each die is drawn at this size, then scaled to fit
+BACKGROUND = (43, 45, 49)
+
+
+def _die_image(sides, number, angle, colors, dim=False):
+    """One die as an RGBA tile, reusing the single-die drawing."""
+    global SIZE
+    old, SIZE = SIZE, DIE
+    try:
+        tile = _frame(sides, number, angle, 1.0, colors, None)
+    finally:
+        SIZE = old
+    if dim:  # a die that advantage/disadvantage dropped
+        alpha = tile.getchannel('A').point(lambda a: a * 45 // 100)
+        tile.putalpha(alpha)
+    return tile
+
+
+def roll_banner(sides, dice, total, natural=None):
+    """A wide GIF: every die rolled (up to 6) tumbles in from the left, bounces across the
+    message and lands on its own number; the total appears at the right.
+    dice: [(value, kept)] in roll order. Returns GIF bytes."""
+    sides = int(sides) if sides else 6
+    rolled = len(list(dice)) or 1
+    dice = list(dice)[:6] or [(total, True)]
+    count = len(dice)
+    mood = 'normal'
+    if sides == 20 and natural == 20:
+        mood = 'crit'
+    elif sides == 20 and natural == 1:
+        mood = 'fumble'
+    total_area = 130
+    lane = WIDE - total_area - 20
+    cols = count if count <= 3 else 3               # 4-6 dice go in two rows
+    rows = 1 if count <= 3 else 2
+    size = int(min(150, lane / cols * 0.88, (TALL - 20) / rows * 1.05))
+    gap = min(lane / cols, size * 1.25)
+    start = 20 + (lane - gap * cols) / 2          # centre the dice in their lane
+    targets = [start + gap * (i % cols) + (gap - size) / 2 for i in range(count)]
+    floors = [TALL - 10 - size - (rows - 1 - i // cols) * (size * 0.92) for i in range(count)]
+    rng = random.Random()
+    frames, durations = [], []
+    steps = 26
+    font = _font(58)
+    for f in range(steps + 1):
+        t = f / steps
+        last = f == steps
+        canvas = Image.new('RGB', (WIDE, TALL), BACKGROUND)
+        for i, (value, kept) in enumerate(dice):
+            delay = i * 0.06                                    # dice come in one after another
+            p = min(1.0, max(0.0, (t - delay) / (1 - delay)))
+            ease = 1 - (1 - p) ** 3                             # fast throw that slows to a stop
+            x = -size + (targets[i] + size) * ease
+            hop = abs(math.sin(p * 3 * math.pi)) * (1 - p) * (70 if rows == 1 else 30)  # bounces that die down
+            y = max(0, floors[i] - hop)
+            spin = (1 - ease) * (8 + i) * math.pi * (1 if i % 2 else -1)
+            colors = PALETTE[mood if kept else 'normal'] if last else PALETTE['normal']
+            number = value if last else rng.randint(1, max(2, sides))
+            tile = _die_image(sides, number, 0 if last else spin, colors, dim=last and not kept)
+            tile = tile.resize((size, size), Image.LANCZOS)
+            canvas.paste(tile, (int(x), int(y)), tile)
+        if last:
+            draw = ImageDraw.Draw(canvas)
+            text = f'= {total}' if count > 1 or dice[0][0] != total else str(total)
+            box = draw.textbbox((0, 0), text, font=font)
+            ink = PALETTE[mood][0] if mood != 'normal' else (235, 238, 255)
+            draw.text((WIDE - total_area + (total_area - (box[2] - box[0])) / 2 - box[0] - 10,
+                       TALL - size / 2 - 18 - (box[3] - box[1]) / 2 - box[1]), text, font=font, fill=ink,
+                      stroke_width=3, stroke_fill=(20, 20, 28))
+            label = _font(18)
+            caption = f'{rolled}d{sides}' if rolled > 1 else f'd{sides}'
+            if rolled > count:
+                caption += f' ({count} shown)'
+            draw.text((14, 10), caption, font=label, fill=(181, 186, 193))
+        frames.append(canvas.convert('P', palette=Image.ADAPTIVE, colors=96))
+        durations.append(60000 if last else int(35 + 45 * t * t))
+    out = io.BytesIO()
+    frames[0].save(out, format='GIF', save_all=True, append_images=frames[1:], duration=durations, loop=1,
+                   disposal=1, optimize=True)
+    return out.getvalue()
+
+
 def roll_gif(sides, result, natural=None):
     """GIF bytes: the die tumbles through random faces and lands on `result`."""
     sides = int(sides) if sides else 6

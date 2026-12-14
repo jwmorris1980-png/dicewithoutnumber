@@ -295,7 +295,7 @@ class DiceCog(commands.Cog):
 
         all_results_msg = ""
         apply_parts = []  # single rolls, for the "Apply to…" button
-        animation = None  # (sides, result, natural) of the first single roll, for the tumbling-die GIF
+        animation = None  # (sides, [(face, kept)], total, natural) of the first single roll, for the rolling-dice GIF
 
         for sub_expr in sub_expressions:
             # Initial parse to check for in-string multiples and errors
@@ -343,9 +343,14 @@ class DiceCog(commands.Cog):
                 if animation is None:
                     die = re.search(r"d(\d+)", display_expr[:end_idx], re.I)
                     if die:
-                        kept = re.search(r"\(([^()]*)\)", details)
-                        natural = [int(x) for x in re.findall(r"(?<!~)\b(\d+)\b(?!~)", kept.group(1))] if kept else []
-                        animation = (int(die.group(1)), total_sum, natural[0] if natural else None)
+                        pool = re.search(r"\(([^()]*)\)", details)
+                        faces = []  # [(value, kept)]; dropped dice are written ~~like this~~
+                        for item in (pool.group(1).split(",") if pool else []):
+                            number = re.search(r"\d+", item)
+                            if number:
+                                faces.append((int(number.group()), "~~" not in item))
+                        natural = next((v for v, kept in faces if kept), None)
+                        animation = (int(die.group(1)), faces, total_sum, natural)
                 raw_label = display_expr[end_idx:].strip()
                 apply_parts.append({"text": f"{actual_comment or ''} {raw_label}", "label": actual_comment or raw_label,
                                     "total": total_sum, "details": details, "dice": display_expr[:end_idx]})
@@ -386,17 +391,26 @@ class DiceCog(commands.Cog):
             getattr(self.bot, "db", None), user.id, final_msg, hidden=is_hidden and not is_int)
         kwargs.update(presentation)
         db = getattr(self.bot, "db", None)
-        wants_animation = db is None or db.get_setting(f"user:{user.id}", "roll_animation", "on") != "off"
-        if animation and wants_animation and not (is_hidden and not is_int):
+        # roll_animation: "on" (wide, every die rolls across), "small" (one die in the corner) or "off".
+        animation_mode = "on" if db is None else db.get_setting(f"user:{user.id}", "roll_animation", "on")
+        if animation and animation_mode != "off" and not (is_hidden and not is_int):
             try:
+                import asyncio
                 import io
-                from services.dice_animation import roll_gif
-                gif = roll_gif(*animation)
+                from services.dice_animation import roll_banner, roll_gif
+                sides, faces, total, natural = animation
+                if animation_mode == "small":
+                    gif = await asyncio.to_thread(roll_gif, sides, total, natural)
+                else:
+                    gif = await asyncio.to_thread(roll_banner, sides, faces, total, natural)
                 embed = kwargs.get("embed")
                 if embed is None and final_msg and len(final_msg) <= 4096:
                     embed, final_msg = discord.Embed(description=final_msg, color=discord.Color.blurple()), None
                 if embed is not None:
-                    embed.set_thumbnail(url="attachment://roll.gif")
+                    if animation_mode == "small":
+                        embed.set_thumbnail(url="attachment://roll.gif")
+                    else:
+                        embed.set_image(url="attachment://roll.gif")
                     kwargs["embed"] = embed
                     kwargs["file"] = discord.File(io.BytesIO(gif), filename="roll.gif")
             except Exception:
