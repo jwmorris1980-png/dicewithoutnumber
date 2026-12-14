@@ -5,6 +5,23 @@ import os
 import asyncio
 import logging
 import re
+import io
+import secrets
+import base64
+import hashlib
+import hmac
+import time
+import urllib.parse
+import ipaddress
+import socket
+import aiohttp
+from services.secret_loader import get_secret_path
+from PIL import Image, UnidentifiedImageError
+try:
+    from ai_service import sanitize_storyteller_response
+except ImportError:
+    def sanitize_storyteller_response(response):
+        return str(response or "").strip()
 
 logger = logging.getLogger('web_service')
 DISCORD_CLIENT_ID = os.getenv("DISCORD_CLIENT_ID", "1478115953681367090")
@@ -13,13 +30,37 @@ class WebService:
     def __init__(self, bot, port=8080):
         self.bot = bot
         self.port = port
-        self.app = web.Application(client_max_size=1024 * 1024 * 50) # 50 MB limit
+        self._signing_key = self._load_or_create_signing_key()
+        self.public_base_url = os.getenv(
+            "DICE_WEB_BASE_URL", "https://dicewithoutnumber.duckdns.org"
+        ).rstrip("/")
+        self.app = web.Application(
+            client_max_size=8 * 1024 * 1024,
+            middlewares=[self._access_token_middleware],
+        )
         self.runner = None
+        self._pending_map_editors = {}
         
+        from services.table_voice import TableVoice
+        self.table_voice = TableVoice()
+        self.table_voice.register(self.app)
+        from services.standalone_vtt import StandaloneVTT
+        self.standalone = StandaloneVTT(self)
+        self.standalone.register(self.app)
+
         # Setup routes
         self.app.router.add_get('/', self.handle_index)
+        self.app.router.add_get('/terms', self.handle_terms)
+        self.app.router.add_get('/privacy', self.handle_privacy)
         self.app.router.add_get('/map', self.handle_map)
+        self.app.router.add_get('/map-editor', self.handle_map_editor)
+        self.app.router.add_get('/api/map-image-proxy', self.handle_map_image_proxy)
+        self.app.router.add_get('/api/map-editor-state', self.handle_map_editor_state_get)
+        self.app.router.add_post('/api/map-editor-state', self.handle_map_editor_state_save)
+        self.app.router.add_post('/api/map-editor-snapshot', self.handle_map_editor_snapshot)
+        self.app.router.add_post('/api/map-editor-share', self.handle_map_editor_share)
         self.app.router.add_get('/storyteller', self.handle_storyteller)
+        self.app.router.add_post('/api/ai/storytell', self.handle_ai_storytell)
         self.app.router.add_get('/voice', self.handle_voice)
         self.app.router.add_get('/api/tracker/{guild_id}', self.handle_get_tracker)
         self.app.router.add_get('/api/party/{guild_id}', self.handle_get_party)
@@ -58,6 +99,166 @@ class WebService:
         # Load settings
         self.settings_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'settings.json')
         self.settings = self._load_settings()
+
+    @staticmethod
+    def _load_or_create_signing_key():
+        configured_key = os.getenv("DICE_WEB_SIGNING_KEY", "").strip()
+        if configured_key:
+            return configured_key.encode("utf-8")
+        key_path = get_secret_path("web_signing_key.txt", "DICE_WEB_SIGNING_KEY_FILE")
+        key_path.parent.mkdir(parents=True, exist_ok=True)
+        if key_path.is_file():
+            existing = key_path.read_text(encoding="utf-8").strip()
+            if existing:
+                return existing.encode("utf-8")
+        generated = secrets.token_urlsafe(48)
+        key_path.write_text(generated, encoding="utf-8")
+        try:
+            key_path.chmod(0o600)
+        except OSError:
+            pass
+        logger.info("Generated persistent web signing key at %s", key_path)
+        return generated.encode("utf-8")
+
+    def issue_access_token(self, guild_id, channel_id, user_id, *, can_manage=False, lifetime=7200):
+        claims = {
+            "user_id": str(user_id),
+            "exp": int(time.time()) + int(lifetime),
+        }
+        payload = base64.urlsafe_b64encode(
+            json.dumps(claims, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        ).rstrip(b"=")
+        signature = hmac.new(self._signing_key, payload, hashlib.sha256).digest()
+        encoded_signature = base64.urlsafe_b64encode(signature).rstrip(b"=")
+        return f"{payload.decode('ascii')}.{encoded_signature.decode('ascii')}"
+
+    def verify_access_token(self, token):
+        try:
+            payload, encoded_signature = token.split(".", 1)
+            payload_bytes = payload.encode("ascii")
+            supplied = base64.urlsafe_b64decode(encoded_signature + "=" * (-len(encoded_signature) % 4))
+            expected = hmac.new(self._signing_key, payload_bytes, hashlib.sha256).digest()
+            if not hmac.compare_digest(supplied, expected):
+                return None
+            claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+            if int(claims.get("exp", 0)) <= int(time.time()):
+                return None
+            if not claims.get("user_id"):
+                return None
+            return claims
+        except (ValueError, TypeError, KeyError, json.JSONDecodeError):
+            return None
+
+    def build_map_url(self, guild_id, channel_id, user_id, *, can_manage=False):
+        token = self.issue_access_token(
+            guild_id, channel_id, user_id, can_manage=can_manage
+        )
+        query = urllib.parse.urlencode({
+            "guild_id": str(guild_id),
+            "channel_id": str(channel_id),
+        })
+        return f"{self.public_base_url}/map?{query}#access_token={urllib.parse.quote(token)}"
+
+    def queue_map_editor(self, guild_id, channel_id, image_url):
+        data = self.bot.db.get_tracker(int(guild_id), str(channel_id)) or {
+            "combatants": [], "current_turn_index": -1
+        }
+        existing = data.get("quick_map_editor")
+        if (
+            isinstance(existing, dict)
+            and existing.get("image_url") == str(image_url)
+            and existing.get("expires", 0) > time.time()
+        ):
+            session = existing
+            session["expires"] = time.time() + 86400
+        else:
+            session = {
+                "image_url": str(image_url),
+                "tokens": [],
+                "strokes": [],
+                "revision": 0,
+                "secret": secrets.token_urlsafe(24),
+                "expires": time.time() + 86400,
+            }
+            data["quick_map_editor"] = session
+        self._pending_map_editors[(str(guild_id), str(channel_id))] = session
+        self.bot.db.save_tracker(int(guild_id), data, str(channel_id))
+
+    @web.middleware
+    async def _access_token_middleware(self, request, handler):
+        path = request.path
+        if path.startswith("/api/vtt/"):
+            return await handler(request)  # StandaloneVTT enforces its own session and membership checks.
+        if not path.startswith("/api/"):
+            return await handler(request)
+        if request.method == "GET" and (
+            path in {
+                "/api/settings", "/api/map-image-proxy", "/api/map-editor-state"
+            } or path.startswith("/api/maps/")
+        ):
+            return await handler(request)
+        if request.method == "POST" and path in {"/api/ai/storytell", "/api/map-editor-state", "/api/map-editor-snapshot", "/api/map-editor-share"}:
+            return await handler(request)
+
+        authorization = request.headers.get("Authorization", "")
+        token = authorization[7:].strip() if authorization.startswith("Bearer ") else request.query.get("access_token", "")
+        claims = self.verify_access_token(token)
+        if not claims:
+            return web.json_response({"error": "A valid Discord-issued access token is required."}, status=401)
+
+        guild_id = request.match_info.get("guild_id") or request.query.get("guild_id") or request.headers.get("X-Dice-Guild-Id")
+        channel_id = request.query.get("channel_id") or request.headers.get("X-Dice-Channel-Id")
+        body = None
+        if request.can_read_body and request.content_type == "application/json":
+            try:
+                body = await request.json()
+            except (json.JSONDecodeError, ValueError):
+                body = None
+        if isinstance(body, dict):
+            guild_id = body.get("guild_id", guild_id)
+            channel_id = body.get("channel_id", channel_id)
+
+        if guild_id is None or channel_id is None:
+            return web.json_response({"error": "A server and channel are required."}, status=400)
+        guild = self.bot.get_guild(int(guild_id))
+        member = guild.get_member(int(claims["user_id"])) if guild else None
+        if guild and not member:
+            try:
+                member = await guild.fetch_member(int(claims["user_id"]))
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                member = None
+        if not guild or not member:
+            return web.json_response({"error": "You are not a member of this server."}, status=403)
+        channel = guild.get_channel(int(channel_id))
+        if not channel or not channel.permissions_for(member).view_channel:
+            return web.json_response({"error": "You cannot access this channel."}, status=403)
+        can_manage = self._member_can_manage(guild, channel, member)
+        privileged_paths = {
+            "/api/paint/clear", "/api/theme", "/api/upload", "/api/settings",
+            "/api/token/add", "/api/token/update", "/api/token/remove",
+        }
+        if request.method != "GET" and path in privileged_paths and not can_manage:
+            return web.json_response({"error": "GM permission is required for this operation."}, status=403)
+        if request.method != "GET" and path == "/api/settings":
+            if not isinstance(body, dict) or not body.get("guild_id"):
+                return web.json_response({"error": "Global settings cannot be changed through the public web API."}, status=403)
+        request["access_claims"] = claims
+        request["access_member"] = member
+        return await handler(request)
+
+    def _member_can_manage(self, guild, channel, member):
+        permissions = getattr(member, "guild_permissions", None)
+        if permissions and (permissions.administrator or permissions.manage_guild):
+            return True
+        campaign = self.bot.db.get_campaign(guild.id)
+        if campaign and str(campaign.get("gm_id")) == str(member.id):
+            return True
+        gm_role_id = self.bot.db.get_setting(channel.id, "gm_role")
+        if gm_role_id:
+            role = guild.get_role(int(gm_role_id))
+            if role and role in getattr(member, "roles", []):
+                return True
+        return False
 
     def _load_settings(self):
         default_settings = {"global": {"app_name": "DICEwithoutNumber", "theme": "dark"}, "servers": {}}
@@ -126,6 +327,17 @@ class WebService:
     async def handle_index(self, request):
         # Auto-detect Discord Activity launch and serve map directly
         if any(k in request.query for k in ['instance_id', 'frame_id', 'guild_id']):
+            key = (str(request.query.get('guild_id', '')), str(request.query.get('channel_id', '')))
+            pending = self._pending_map_editors.get(key)
+            if not pending and all(key):
+                tracker = self.bot.db.get_tracker(int(key[0]), key[1]) or {}
+                pending = tracker.get('quick_map_editor')
+            if pending and pending.get('expires', 0) > time.time():
+                request['editor_image_url'] = pending.get('image_url', '')
+                request['editor_session'] = {
+                    'guild_id': key[0], 'channel_id': key[1], 'secret': pending.get('secret', '')
+                }
+                return await self.handle_map_editor(request)
             return await self.handle_map(request)
             
         path = os.path.join(self.web_dir, 'index.html')
@@ -140,6 +352,19 @@ class WebService:
         html = html.replace('{{INVITE_URL}}', invite_url)
         return web.Response(text=html, content_type='text/html')
 
+    async def _serve_legal_page(self, filename):
+        path = os.path.join(self.web_dir, filename)
+        if not os.path.exists(path):
+            return web.Response(text="Page not found", status=404)
+        with open(path, 'r', encoding='utf-8') as f:
+            return web.Response(text=f.read(), content_type='text/html')
+
+    async def handle_terms(self, request):
+        return await self._serve_legal_page('terms.html')
+
+    async def handle_privacy(self, request):
+        return await self._serve_legal_page('privacy.html')
+
     async def handle_storyteller(self, request):
         path = os.path.join(self.web_dir, 'storyteller.html')
         if not os.path.exists(path):
@@ -148,6 +373,33 @@ class WebService:
         with open(path, 'r', encoding='utf-8') as f:
             html = f.read()
         return web.Response(text=html, content_type='text/html')
+
+    async def handle_ai_storytell(self, request):
+        try:
+            body = await request.json()
+            prompt = str(body.get('prompt') or '').strip()
+            if not prompt or len(prompt) > 4000:
+                return web.json_response({'error': 'Prompt must be between 1 and 4000 characters.'}, status=400)
+            instruction = (
+                "You are a skilled tabletop RPG Storyteller. PLAYER ROLLS ONLY: Never roll dice for the player and never invent a reserved roll, modifier, total, difficulty, check result, or outcome. "
+                "If a check is genuinely necessary, name the check and ask the player to roll it, then stop and wait for their reported total. Do not require checks for ordinary actions without meaningful risk or uncertainty. "
+                "Never cite a rulebook, PDF, page number, or source unless exact verified source text was provided in this request. Do not invent rules or book numbers. "
+                "Be concise, immersive, and respond to this player action: " + prompt
+            )
+            timeout = aiohttp.ClientTimeout(total=60, connect=5, sock_read=55)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.post('http://127.0.0.1:11434/api/generate', json={
+                    'model': os.getenv('LOCAL_AI_MODEL', 'qwen2.5:0.5b'), 'prompt': instruction, 'stream': False,
+                    'options': {'num_predict': 500, 'temperature': 0.5},
+                }) as response:
+                    if response.status != 200:
+                        return web.json_response({'error': 'Storyteller AI is unavailable.'}, status=503)
+                    payload = await response.json()
+            return web.json_response({'response': sanitize_storyteller_response(payload.get('response', ''))})
+        except (json.JSONDecodeError, ValueError):
+            return web.json_response({'error': 'Invalid request.'}, status=400)
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
+            return web.json_response({'error': 'Storyteller AI is unavailable.'}, status=503)
 
     async def handle_voice(self, request):
         path = os.path.join(self.web_dir, 'voice.html')
@@ -171,6 +423,209 @@ class WebService:
             'Expires': '0'
         }
         return web.Response(text=html, content_type='text/html', headers=headers)
+
+    async def handle_map_editor(self, request):
+        path = os.path.join(self.web_dir, 'map_editor.html')
+        if not os.path.exists(path):
+            return web.Response(text="Map editor not found", status=404)
+        with open(path, 'r', encoding='utf-8') as f:
+            html = f.read()
+        initial_image = request.get('editor_image_url', '')
+        html = html.replace(
+            '{{INITIAL_MAP_IMAGE_JSON}}',
+            json.dumps(initial_image).replace('</', '<\\/'),
+        )
+        html = html.replace(
+            '{{EDITOR_SESSION_JSON}}',
+            json.dumps(request.get('editor_session', {})).replace('</', '<\\/'),
+        )
+        return web.Response(
+            text=html,
+            content_type='text/html',
+            headers={'Cache-Control': 'no-cache, no-store, must-revalidate'},
+        )
+
+    @staticmethod
+    async def _public_image_url(url):
+        parsed = urllib.parse.urlparse(url)
+        if parsed.scheme not in {'http', 'https'} or not parsed.hostname:
+            return False
+        try:
+            addresses = await asyncio.get_running_loop().run_in_executor(
+                None, lambda: socket.getaddrinfo(parsed.hostname, parsed.port or 443, type=socket.SOCK_STREAM)
+            )
+        except socket.gaierror:
+            return False
+        for address in addresses:
+            ip = ipaddress.ip_address(address[4][0])
+            if not ip.is_global:
+                return False
+        return True
+
+    async def handle_map_image_proxy(self, request):
+        """Fetch a public image onto our origin so canvas copy/export is reliable."""
+        current_url = request.query.get('url', '').strip()
+        if not await self._public_image_url(current_url):
+            return web.json_response({'error': 'Invalid public image URL.'}, status=400)
+        timeout = aiohttp.ClientTimeout(total=15)
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                for _ in range(4):
+                    async with session.get(current_url, allow_redirects=False) as response:
+                        if response.status in {301, 302, 303, 307, 308}:
+                            redirected = urllib.parse.urljoin(current_url, response.headers.get('Location', ''))
+                            if not await self._public_image_url(redirected):
+                                return web.json_response({'error': 'Unsafe image redirect.'}, status=400)
+                            current_url = redirected
+                            continue
+                        if response.status != 200:
+                            return web.json_response({'error': 'Image could not be loaded.'}, status=502)
+                        content_type = response.headers.get('Content-Type', '').split(';', 1)[0].lower()
+                        if content_type not in {'image/png', 'image/jpeg', 'image/webp', 'image/gif'}:
+                            return web.json_response({'error': 'URL is not a supported image.'}, status=415)
+                        max_bytes = 12 * 1024 * 1024
+                        chunks = []
+                        total_bytes = 0
+                        async for chunk in response.content.iter_chunked(64 * 1024):
+                            total_bytes += len(chunk)
+                            if total_bytes > max_bytes:
+                                return web.json_response({'error': 'Image is too large.'}, status=413)
+                            chunks.append(chunk)
+                        body = b''.join(chunks)
+                        try:
+                            with Image.open(io.BytesIO(body)) as image:
+                                image.verify()
+                        except (UnidentifiedImageError, OSError):
+                            return web.json_response({'error': 'Invalid image data.'}, status=415)
+                        return web.Response(
+                            body=body,
+                            content_type=content_type,
+                            headers={'Cache-Control': 'public, max-age=3600'},
+                        )
+                return web.json_response({'error': 'Too many image redirects.'}, status=502)
+        except (aiohttp.ClientError, asyncio.TimeoutError):
+            return web.json_response({'error': 'Image fetch failed.'}, status=502)
+
+    def _quick_editor_session(self, guild_id, channel_id, secret):
+        try:
+            data = self.bot.db.get_tracker(int(guild_id), str(channel_id)) or {}
+        except (TypeError, ValueError):
+            return None, None
+        session = data.get('quick_map_editor')
+        if (
+            not isinstance(session, dict)
+            or not secret
+            or not secrets.compare_digest(str(session.get('secret', '')), str(secret))
+            or session.get('expires', 0) <= time.time()
+        ):
+            return None, None
+        return data, session
+
+    async def handle_map_editor_state_get(self, request):
+        data, session = self._quick_editor_session(
+            request.query.get('guild_id'), request.query.get('channel_id'), request.query.get('secret')
+        )
+        if not session:
+            return web.json_response({'error': 'Shared map session not found.'}, status=404)
+        return web.json_response({
+            'image_url': session.get('image_url', ''),
+            'characters': session.get('characters', {}),
+            'tokens': session.get('tokens', []),
+            'strokes': session.get('strokes', []),
+            'revision': int(session.get('revision', 0)),
+        })
+
+    async def handle_map_editor_state_save(self, request):
+        try:
+            body = await request.json()
+        except (json.JSONDecodeError, ValueError):
+            return web.json_response({'error': 'Invalid editor state.'}, status=400)
+        data, session = self._quick_editor_session(
+            body.get('guild_id'), body.get('channel_id'), body.get('secret')
+        )
+        if not session:
+            return web.json_response({'error': 'Shared map session not found.'}, status=404)
+        tokens = body.get('tokens', [])
+        strokes = body.get('strokes', [])
+        if not isinstance(tokens, list) or not isinstance(strokes, list) or len(tokens) > 100 or len(strokes) > 500:
+            return web.json_response({'error': 'Shared map state is too large.'}, status=413)
+        point_count = sum(len(item.get('points', [])) for item in strokes if isinstance(item, dict))
+        if point_count > 20000:
+            return web.json_response({'error': 'Drawing contains too many points.'}, status=413)
+        session['tokens'] = tokens
+        session['strokes'] = strokes
+        session['revision'] = int(session.get('revision', 0)) + 1
+        session['expires'] = time.time() + 86400
+        self.bot.db.save_tracker(int(body['guild_id']), data, str(body['channel_id']))
+        return web.json_response({'status': 'saved', 'revision': session['revision']})
+
+    def map_editor_snapshot_path(self, guild_id, channel_id):
+        directory = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'data', 'map_snapshots')
+        os.makedirs(directory, exist_ok=True)
+        return os.path.join(directory, f'{int(guild_id)}-{int(channel_id)}.png')
+
+    async def handle_map_editor_snapshot(self, request):
+        guild_id = request.query.get('guild_id')
+        channel_id = request.query.get('channel_id')
+        _data, session = self._quick_editor_session(guild_id, channel_id, request.query.get('secret'))
+        if not session:
+            return web.json_response({'error': 'Shared map session not found.'}, status=404)
+        body = await request.read()
+        if not body or len(body) > 8 * 1024 * 1024:
+            return web.json_response({'error': 'Invalid map image.'}, status=413)
+        try:
+            with Image.open(io.BytesIO(body)) as image:
+                image.verify()
+                if image.format != 'PNG':
+                    raise UnidentifiedImageError('PNG required')
+        except (UnidentifiedImageError, OSError, ValueError):
+            return web.json_response({'error': 'Invalid PNG image.'}, status=415)
+        path = self.map_editor_snapshot_path(guild_id, channel_id)
+        temporary = path + '.tmp'
+        with open(temporary, 'wb') as output:
+            output.write(body)
+        os.replace(temporary, path)
+        session['snapshot_ready'] = True
+        return web.json_response({'status': 'saved'})
+
+    async def handle_map_editor_share(self, request):
+        try:
+            body = await request.json()
+        except (json.JSONDecodeError, ValueError):
+            return web.json_response({'error': 'Invalid share request.'}, status=400)
+        data, session = self._quick_editor_session(
+            body.get('guild_id'), body.get('channel_id'), body.get('secret')
+        )
+        if not session:
+            return web.json_response({'error': 'Shared map session not found.'}, status=404)
+        now = time.time()
+        if now - float(session.get('last_shared', 0)) < 3:
+            return web.json_response({'error': 'Please wait before sharing again.'}, status=429)
+        channel_id = int(body['channel_id'])
+        channel = self.bot.get_channel(channel_id)
+        if channel is None:
+            try:
+                channel = await self.bot.fetch_channel(channel_id)
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                channel = None
+        if channel is None or str(getattr(getattr(channel, 'guild', None), 'id', '')) != str(body['guild_id']):
+            return web.json_response({'error': 'Discord channel not found.'}, status=404)
+        cog = self.bot.get_cog('AssetLibraryCog')
+        if cog is None:
+            return web.json_response({'error': 'Map sharing is unavailable.'}, status=503)
+        from cogs.asset_library import SharedMapEditorView
+        embed = discord.Embed(
+            title='Shared Interactive RPG Map',
+            description='Open the shared map to play, or click **Get Copyable Image** for the latest edited PNG.',
+            color=discord.Color.blurple(),
+        )
+        image_url = session.get('image_url', '')
+        if image_url:
+            embed.set_image(url=image_url)
+        message = await channel.send(embed=embed, view=SharedMapEditorView(cog))
+        session['last_shared'] = now
+        self.bot.db.save_tracker(int(body['guild_id']), data, str(body['channel_id']))
+        return web.json_response({'status': 'shared', 'message_id': str(message.id)})
 
     async def handle_get_tracker(self, request):
         guild_id = int(request.match_info['guild_id'])
@@ -352,18 +807,29 @@ class WebService:
             if not file_field:
                 return web.json_response({"error": "No file uploaded"}, status=400)
                 
-            filename = file_field.filename
-            # Sanitize and add timestamp
-            import time
-            base, ext = os.path.splitext(filename)
-            safe_filename = f"custom_{int(time.time())}{ext}"
+            raw = file_field.file.read(8 * 1024 * 1024 + 1)
+            if len(raw) > 8 * 1024 * 1024:
+                return web.json_response({"error": "Image exceeds the 8 MB limit"}, status=413)
+            try:
+                with Image.open(io.BytesIO(raw)) as source:
+                    source.verify()
+                with Image.open(io.BytesIO(raw)) as source:
+                    source.thumbnail((4096, 4096))
+                    image = source.convert("RGBA")
+                    output = io.BytesIO()
+                    image.save(output, format="PNG", optimize=True)
+                    safe_bytes = output.getvalue()
+            except (UnidentifiedImageError, OSError, ValueError):
+                return web.json_response({"error": "Only valid raster images are accepted"}, status=415)
+
+            safe_filename = f"custom_{secrets.token_hex(12)}.png"
             
             assets_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'web', 'assets')
             os.makedirs(assets_dir, exist_ok=True)
             
             file_path = os.path.join(assets_dir, safe_filename)
             with open(file_path, 'wb') as f:
-                f.write(file_field.file.read())
+                f.write(safe_bytes)
                 
             return web.json_response({"status": "ok", "url": f"/assets/{safe_filename}"})
         except Exception as e:
@@ -446,7 +912,11 @@ class WebService:
             body = await request.json()
             guild_id = int(body['guild_id'])
             channel_id = int(body['channel_id'])
-            user_name = body.get('user_name', 'Player')
+            claims = request["access_claims"]
+            guild = self.bot.get_guild(guild_id)
+            actor = guild.get_member(int(claims["user_id"])) if guild else None
+            actor = actor or self.bot.get_user(int(claims["user_id"]))
+            user_name = getattr(actor, "display_name", None) or getattr(actor, "name", None) or f"Discord user {claims['user_id']}"
             message = body.get('message', '')
             
             if not message:
@@ -723,7 +1193,8 @@ class WebService:
             else:
                 data["theme"] = theme
                 data["background_url"] = None
-                
+            self.bot.db.save_tracker(guild_id, data, channel_id)
+            return web.json_response({"status": "ok"})
         except Exception as e:
             return web.json_response({"error": str(e)}, status=400)
 

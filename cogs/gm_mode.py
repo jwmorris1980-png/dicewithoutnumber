@@ -472,13 +472,19 @@ class GameMasterModeCog(commands.Cog):
 
         initiative_lines = []
         if session.get("initiative"):
+            from services.channel_game import GAMES
+            pack = self.bot.db.get_setting(
+                f"rules-channel:{session['guild_id']}:{session['channel_id']}", "rules_pack")
+            sides = GAMES[pack][1] if pack in GAMES else 20
             for combatant in combatants:
-                combatant["initiative"] = random.randint(1, 20)
+                combatant["initiative"] = random.randint(1, sides)
             combatants.sort(key=lambda item: item["initiative"], reverse=True)
             initiative_lines = [
                 f"{index}. **{combatant['name']}** - {combatant['initiative']}"
                 for index, combatant in enumerate(combatants, 1)
             ]
+            if pack in GAMES:
+                initiative_lines.append(f"{GAMES[pack][0]}: d{sides}, +0 modifiers. Apply character bonuses and resolve ties with the GM.")
 
         current.update({
             "combatants": combatants,

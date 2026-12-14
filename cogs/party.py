@@ -4,7 +4,6 @@ from discord.ext import commands
 import json
 import os
 
-@app_commands.guild_only()
 class PartyCog(commands.GroupCog, group_name="party", description="Track shared credits, ship debt, and hull points."):
     def __init__(self, bot):
         self.bot = bot

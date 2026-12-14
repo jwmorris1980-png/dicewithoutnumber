@@ -9,7 +9,10 @@ FEATURES = {
     "bot": ("all bot interactions", "bot_interactions"),
     "voice": ("voice/no-prefix commands", "voice_commands"),
     "sheets": ("automatic sheet imports", "automatic_sheet_imports"),
+    "assistant": ("local AI helper", "local_assistant"),
 }
+
+DEFAULT_ENABLED = {"bot": True, "voice": True, "sheets": True, "assistant": False}
 
 
 class FeaturesCog(commands.Cog):
@@ -31,7 +34,7 @@ class FeaturesCog(commands.Cog):
             server_value = self.bot.db.get_setting(f"guild:{message.guild.id}", f"feature:{key}")
             if server_value is not None:
                 return server_value == "on"
-        return True
+        return DEFAULT_ENABLED[feature]
 
     def is_user_muted(self, user_id):
         return self.bot.db.get_setting(f"user:{user_id}", "feature:bot_interactions") == "off"
@@ -61,20 +64,21 @@ class FeaturesCog(commands.Cog):
         if action == "show" or not feature:
             lines = [f"**Feature settings for {scope}:**"]
             for short_name, (label, key) in FEATURES.items():
-                value = self.bot.db.get_setting(target_id, f"feature:{key}", "server default" if scope == "me" else "on")
+                default = "server default" if scope == "me" else ("on" if DEFAULT_ENABLED[short_name] else "off")
+                value = self.bot.db.get_setting(target_id, f"feature:{key}", default)
                 lines.append(f"- **{label}:** {value} (`{short_name}`)")
             lines.append("Use `features off bot` to be completely ignored, or `features on bot` to return.")
             await self._send(target, "\n".join(lines))
             return
 
         if feature not in FEATURES or action not in {"on", "off", "default"}:
-            await self._send(target, "Use `features on/off bot`, `features on/off voice`, or `features on/off sheets`.")
+            await self._send(target, "Use `features on/off bot`, `voice`, `sheets`, or `assistant`.")
             return
 
         label, key = FEATURES[feature]
         if action == "default":
             self.bot.db.delete_setting(target_id, f"feature:{key}")
-            value = "server default" if scope == "me" else "on"
+            value = "server default" if scope == "me" else ("on" if DEFAULT_ENABLED[feature] else "off")
         else:
             value = action
             self.bot.db.set_setting(target_id, f"feature:{key}", value)
@@ -98,6 +102,9 @@ class FeaturesCog(commands.Cog):
             (r"^disable (?:the )?(?:automatic sheet imports?|sheet detection)$", "sheets", "off"),
             (r"^i (?:do not|don't) want (?:the )?(?:automatic sheet imports?|sheet detection)$", "sheets", "off"),
             (r"^i want (?:the )?(?:automatic sheet imports?|sheet detection)$", "sheets", "on"),
+            (r"^(?:turn|switch) (on|off) (?:the )?(?:ai assistant|local assistant|assistant)$", "assistant", None),
+            (r"^enable (?:the )?(?:ai assistant|local assistant|assistant)$", "assistant", "on"),
+            (r"^disable (?:the )?(?:ai assistant|local assistant|assistant)$", "assistant", "off"),
         )
         for pattern, feature, forced_action in patterns:
             match = re.match(pattern, text)
@@ -120,6 +127,7 @@ class FeaturesCog(commands.Cog):
             app_commands.Choice(name="Completely ignore me", value="bot"),
             app_commands.Choice(name="Voice / no-prefix commands", value="voice"),
             app_commands.Choice(name="Automatic sheet imports", value="sheets"),
+            app_commands.Choice(name="Local AI assistant", value="assistant"),
         ],
         scope=[
             app_commands.Choice(name="Just me", value="me"),

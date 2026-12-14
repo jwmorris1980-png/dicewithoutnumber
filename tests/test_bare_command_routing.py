@@ -54,7 +54,7 @@ def test_single_word_group_and_incomplete_command_are_ignored():
         assert handled is False
 
 
-def test_complete_and_no_argument_bare_commands_still_dispatch():
+def test_bare_commands_are_not_dispatched_from_regular_chat():
     processed = []
 
     async def callback(_ctx, expression=None):
@@ -66,13 +66,9 @@ def test_complete_and_no_argument_bare_commands_still_dispatch():
     bot = object.__new__(WithoutNumberBot)
     bot.get_command = registered.get
 
-    async def process_commands(message):
-        processed.append(message.content)
-
-    bot.process_commands = process_commands
     for content in ("roll 1d20", "help"):
         message = SimpleNamespace(content=content, author="tester")
         handled = asyncio.run(bot._handle_bare_command(message))
-        assert handled is True
+        assert handled is False
 
-    assert processed == ["!roll 1d20", "!help"]
+    assert processed == []

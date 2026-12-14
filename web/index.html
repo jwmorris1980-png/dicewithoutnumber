@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title id="app-title">DICEwithoutNumber | Premium TTRPG Bot</title>
+    <title id="app-title">DICEwithoutNumber | Your Discord Tabletop Companion</title>
     <script>
         function checkDiscordActivity() {
             const params = new URLSearchParams(window.location.search);
@@ -37,7 +37,7 @@
                 const personalName = localStorage.getItem('personal_app_name');
                 const activeName = personalName || settings.app_name || "DICEwithoutNumber";
                 
-                document.title = activeName + " | Premium TTRPG Bot";
+                document.title = activeName + " | Your Discord Tabletop Companion";
                 document.querySelectorAll('.dynamic-app-name').forEach(el => el.textContent = activeName);
                 document.querySelectorAll('.logo-text').forEach(el => el.textContent = activeName);
                 
@@ -78,11 +78,13 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     
     <link rel="stylesheet" href="/static/style.css?v=1.0.2">
+    <link rel="stylesheet" href="/static/home.css?v=20261020">
 </head>
 <body>
 
     <!-- Navigation -->
-    <nav id="navbar">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <nav id="navbar" aria-label="Main navigation">
         <div class="container nav-content">
             <a href="#" class="logo">
                 <div class="logo-icon"><i class="fas fa-dice-d20"></i></div>
@@ -91,7 +93,7 @@
             <ul class="nav-links">
                 <li><a href="#features">Features</a></li>
                 <li><a href="/storyteller">AI Storyteller</a></li>
-                <li><a href="/map">Tactical Map</a></li>
+                <li><a href="/play">Tabletop &amp; Voice</a></li>
                 <li><a href="#commands">Commands</a></li>
                 <li><a href="#support">Support</a></li>
                 <li id="google_translate_element" style="margin-left: 10px; padding-top: 8px;"></li>
@@ -103,30 +105,22 @@
             </script>
             <script type="text/javascript" src="//translate.google.com/translate_a/element.js?cb=googleTranslateElementInit"></script>
             <a href="https://discord.com/api/oauth2/authorize?client_id={{CLIENT_ID}}&permissions=8&scope=bot%20applications.commands" class="btn btn-primary" style="padding: 12px 25px;">Add to Discord</a>
-            <span style="display:block; margin-top:8px; font-size:0.85rem; color: var(--text-muted);">
-                Invite link:
-                <a href="{{INVITE_URL}}" style="color:#5865f2; word-break:break-all;">{{INVITE_URL}}</a>
-            </span>
         </div>
     </nav>
 
     <!-- Hero Section -->
+    <main id="main">
     <section class="hero">
         <div class="container">
             <div class="hero-grid">
                 <div class="hero-text">
                     <span class="section-tag">Free, Open-Source & Accessible</span>
                     <h1>Play More. <span class="text-gradient">Type Less.</span></h1>
-                    <p>DICEwithoutNumber brings voice-friendly commands, multilingual tools, character sheets, support tickets, campaign management, and interactive tactical maps to your Discord table. In Game Master Mode, players only import their sheets in the server; no campaign join is required. Enemy HP and AC stay private, and the GM can say <strong>skip</strong> to leave out any setup section.</p>
-                    <div class="hero-btns" style="display: flex; gap: 15px; flex-wrap: wrap; margin-top: 30px;">
-                        <a href="https://discord.com/api/oauth2/authorize?client_id={{CLIENT_ID}}&permissions=8&scope=bot%20applications.commands" class="btn btn-primary">Add to Discord</a>
-                        <a href="/storyteller" class="btn btn-outline" style="border-color: #5865f2; color: #5865f2;"><i class="fas fa-brain" style="margin-right: 8px;"></i> Try AI Storyteller</a>
-                        <a href="#commands" class="btn btn-outline">View Commands</a>
+                    <p>Your game and voice chat, together in your browser. Choose a map, bring your character, and talk with your group while you play.</p>
+                    <div class="hero-btns" style="display:flex;gap:12px;flex-wrap:wrap;margin-top:26px">
+                        <a href="/play" class="btn btn-primary" style="font-size:1.1rem;padding:18px 26px">Play now · Create or join a game →</a>
+                        <a href="https://discord.com/api/oauth2/authorize?client_id={{CLIENT_ID}}&amp;permissions=8&amp;scope=bot%20applications.commands" class="btn btn-outline">Add bot to Discord</a>
                     </div>
-                    <p style="margin-top: 14px; font-size: 0.95rem; color: var(--text-muted);">
-                        Direct invite:
-                        <a href="{{INVITE_URL}}" style="color: #5865f2; word-break: break-all;">{{INVITE_URL}}</a>
-                    </p>
                 </div>
                 <div class="hero-visual">
                     <div class="hero-img-wrapper">
@@ -135,7 +129,7 @@
                     <!-- Glassmorphism floating cards -->
                     <div class="floating-card card-1">
                         <div style="color: var(--primary); font-weight: 700; margin-bottom: 5px;">/roll 2d6+3</div>
-                        <div style="font-size: 0.9rem; color: var(--text-muted);">Result: 11 (8, 3) + 3</div>
+                        <div style="font-size: 0.9rem; color: var(--text-muted);">Result: 11 · (5 + 3) + 3</div>
                     </div>
                     <div class="floating-card card-2">
                         <div style="display: flex; gap: 10px; align-items: center;">
@@ -149,6 +143,14 @@
         </div>
     </section>
 
+    <section class="quick-start" aria-labelledby="quick-start-title">
+        <div class="container"><h2 id="quick-start-title">Your next session starts here.</h2>
+        <div class="start-steps">
+            <div><span class="step-number">01</span><h3>Bring your character</h3><p>Create one with <code>/swnc</code> or import a sheet from <a href="https://characterswithoutnumber.app/">Characters Without Number</a>.</p></div>
+            <div><span class="step-number">02</span><h3>Choose your game</h3><p>Use <code>/swn</code>, <code>/dnd4e</code>, <code>/pathfinder1e</code>, or <code>/pathfinder2e</code> in your channel.</p></div>
+            <div><span class="step-number">03</span><h3>Get rolling</h3><p>Roll with <code>/d</code>, use <code>/initiative</code> for turn order, and find your next command in <code>/help</code>.</p></div>
+        </div></div>
+    </section>
     <!-- Language Section -->
     <section id="languages" class="lang-section">
         <div class="container">
@@ -319,122 +321,122 @@
     <section id="commands" style="background: rgba(255,255,255,0.01);">
         <div class="container">
             <h2 class="section-title" style="text-align: center;">Master the <span class="text-gradient">Commands.</span></h2>
-            <p style="text-align: center; color: var(--text-muted); max-width: 600px; margin: 0 auto 40px;">All commands are available as both slash commands and prefix commands.</p>
+            <p style="text-align: center; color: var(--text-muted); max-width: 600px; margin: 0 auto 40px;">Start with the commands below. Use /help in Discord for the full list and available shortcuts.</p>
             
             <div style="max-width: 1000px; margin: 0 auto; background: var(--bg-card); border-radius: 30px; border: 1px solid var(--glass-border); overflow: hidden;">
                 <!-- Category: Character -->
                 <div style="padding: 20px 30px; background: rgba(var(--primary-rgb), 0.1); font-weight: 800; color: var(--primary); letter-spacing: 1px; font-family: 'Outfit';">CHARACTER MANAGEMENT</div>
                 <div class="command-row">
-                    <code>/importsheet &lt;url&gt;</code> or attach `.csv`/`.txt`/`.json`
+                    <div class="command-label"><code>/importsheet &lt;url&gt;</code> or attach `.csv`/`.txt`/`.json`</div>
                     <div>Link your Google Sheet (SWN, WWN, or CWN) for automated stats and sync.</div>
                 </div>
                 <div class="command-row">
-                    <code>/importjson &lt;url&gt;</code> or attach `.json`
+                    <div class="command-label"><code>/importjson &lt;url&gt;</code> or attach `.json`</div>
                     <div>Import raw JSON from characterswithoutnumber.app and enable auto-sync.</div>
                 </div>
                 <div class="command-row">
-                    <code>/update</code><br><code>/sheet update</code>
+                    <div class="command-label"><code>/update</code><br><code>/sheet update</code></div>
                     <div>Instantly sync your active character stats with the stored source URL.</div>
                 </div>
                 <div class="command-row">
-                    <code>/link &lt;url&gt;</code>
+                    <div class="command-label"><code>/link &lt;url&gt;</code></div>
                     <div>Set or change the sync source (JSON or Google Sheet) for your active character.</div>
                 </div>
                 <div class="command-row">
-                    <code>/sheet</code>
+                    <div class="command-label"><code>/sheet</code></div>
                     <div>View your active character. Use <code>/sc</code> for combat or <code>/sf</code> for full view.</div>
                 </div>
                 <div class="command-row">
-                    <code>/swn</code><br><code>/wwn</code><br><code>/cwn</code>
+                    <div class="command-label"><code>/swnc</code><br><code>/wwn</code><br><code>/cwn</code></div>
                     <div>Instantly generate a Level 1 character for the chosen system.</div>
                 </div>
 
                 <!-- Category: Combat -->
                 <div style="padding: 20px 30px; background: rgba(var(--primary-rgb), 0.1); font-weight: 800; color: var(--primary); letter-spacing: 1px; font-family: 'Outfit';">COMBAT & DICE</div>
                 <div class="command-row">
-                    <code>/roll &lt;exp&gt; [msg]</code>
+                    <div class="command-label"><code>/roll &lt;exp&gt; [msg]</code></div>
                     <div>Standard dice roller. Supports <code>kh</code>/<code>kl</code> notation, ordered repeat columns like <code>!roll d20 7 times</code> or <code>!rr 7 1d20</code>, and high/low checks like <code>!roll d20 target 13</code> or <code>target low 13</code>.</div>
                 </div>
                 <div class="command-row">
-                    <code>/3d6kh</code><br><code>/4d6kh</code>
+                    <div class="command-label"><code>/3d6kh</code><br><code>/4d6kh</code></div>
                     <div>Quick specialized rolls that keep the highest 2 dice automatically.</div>
                 </div>
                 <div class="command-row">
-                    <code>/attack [weapon]</code>
+                    <div class="command-label"><code>/attack [weapon]</code></div>
                     <div>Roll an attack using your character's sheet modifiers.</div>
                 </div>
                 <div class="command-row">
-                    <code>/skill [name]</code>
+                    <div class="command-label"><code>/skill [name]</code></div>
                     <div>Perform a 2d6 skill check tied to your character stats.</div>
                 </div>
                 <div class="command-row">
-                    <code>/initiative</code>
-                    <div>Roll and add yourself to the active initiative tracker.</div>
+                    <div class="command-label"><code>/initiative</code></div>
+                    <div>Roll initiative for this channel's selected game. Supply your total bonus with the modifier option.</div>
                 </div>
                 <div class="command-row">
-                    <code>roll one d6</code><br><code>sheet</code><br><code>help</code><br><code>/voice roll one d6</code><br><code>/voicehelp</code><br><code>/up</code><br><code>/down</code><br><code>/catchup</code>
+                    <div class="command-label"><code>roll one d6</code><br><code>sheet</code><br><code>help</code><br><code>/voice roll one d6</code><br><code>/voicehelp</code><br><code>/up</code><br><code>/down</code><br><code>/catchup</code></div>
                     <div>When the bot is installed in the server, commands can be spoken or typed without a slash or exclamation mark. They must begin with the exact command name and stay on one line. Use <code>/voice</code> through a personal app install.</div>
                 </div>
 
                 <!-- Category: GM Tools -->
                 <div style="padding: 20px 30px; background: rgba(var(--primary-rgb), 0.1); font-weight: 800; color: var(--primary); letter-spacing: 1px; font-family: 'Outfit';">GM TOOLS & MAPS</div>
                 <div class="command-row">
-                    <code>/tracker add &lt;n&gt; &lt;h&gt; &lt;a&gt;</code>
+                    <div class="command-label"><code>/tracker add &lt;n&gt; &lt;h&gt; &lt;a&gt;</code></div>
                     <div>Add a combatant to the tracker with Name, HP, and AC.</div>
                 </div>
                 <div class="command-row">
-                    <code>/tracker map</code>
+                    <div class="command-label"><code>/tracker map</code></div>
                     <div>Opens the interactive web-based tactical map for token movement.</div>
                 </div>
                 <div class="command-row">
-                    <code>/importmap &lt;image&gt;</code>
+                    <div class="command-label"><code>/importmap &lt;image&gt;</code></div>
                     <div>Upload a custom battlemap background for the tactical grid.</div>
                 </div>
                 <div class="command-row">
-                    <code>find map forest</code><br><code>/maplibrary</code><br><code>find portrait operative</code><br><code>/portraitlibrary</code>
+                    <div class="command-label"><code>find map forest</code><br><code>/maplibrary</code><br><code>find portrait operative</code><br><code>/portraitlibrary</code></div>
                     <div>Post free, downloadable CC0 maps and portraits directly into the channel for easy copying and reuse.</div>
                 </div>
                 <div class="command-row">
-                    <code>/gen &lt;type&gt;</code>
+                    <div class="command-label"><code>/gen &lt;type&gt;</code></div>
                     <div>Generate random planets, NPCs, corporations, or aliens.</div>
                 </div>
                 <div class="command-row">
-                    <code>/plot</code><br><code>/oracle</code>
+                    <div class="command-label"><code>/plot</code><br><code>/oracle</code></div>
                     <div>Generate random plot hooks or ask the 2d6 Oracle for a weighted response.</div>
                 </div>
                 <div class="command-row">
-                    <code>/poll</code><br><code>!poll "Question?" "A" "B"</code>
+                    <div class="command-label"><code>/poll</code><br><code>!poll "Question?" "A" "B"</code></div>
                     <div>Create SimplePoll-style yes/no or multiple-choice polls with reaction voting.</div>
                 </div>
                 <div class="command-row">
-                    <code>/reaction</code><br><code>/morale</code>
+                    <div class="command-label"><code>/reaction</code><br><code>/morale</code></div>
                     <div>Roll 2d6 NPC reactions or morale checks against a target score.</div>
                 </div>
                 <div class="command-row">
-                    <code>/weather</code><br><code>/encounter</code><br><code>/hazard</code>
+                    <div class="command-label"><code>/weather</code><br><code>/encounter</code><br><code>/hazard</code></div>
                     <div>Quick checks for weather, random encounters, and environmental hazards.</div>
                 </div>
 
                 <!-- Category: Campaign -->
                 <div style="padding: 20px 30px; background: rgba(var(--primary-rgb), 0.1); font-weight: 800; color: var(--primary); letter-spacing: 1px; font-family: 'Outfit';">CAMPAIGN & SETTINGS</div>
                 <div class="command-row">
-                    <code>/campaign join</code>
+                    <div class="command-label"><code>/campaign join</code></div>
                     <div>Join an active campaign to sync your stats with the GM's tracker.</div>
                 </div>
                 <div class="command-row">
-                    <code>/language</code>
+                    <div class="command-label"><code>/language</code></div>
                     <div>Instantly toggle the bot's interface between 5 supported languages.</div>
                 </div>
                 <div class="command-row">
-                    <code>/features</code><br><code>!features</code><br><code>features</code>
+                    <div class="command-label"><code>/features</code><br><code>!features</code><br><code>features</code></div>
                     <div>Manage personal optional features or server defaults. Say <code>ignore me</code> or use <code>features off bot</code> for a complete personal mute. Say <code>listen to me</code> or use <code>/features on bot</code> to restore access.</div>
                 </div>
                 <div class="command-row">
-                    <code>/ticket &lt;details&gt;</code>
+                    <div class="command-label"><code>/ticket &lt;details&gt;</code></div>
                     <div>Open or follow up on a support ticket. The bot owner can reply directly and mark the issue fixed. Works from server installs and personal app installs.</div>
                 </div>
                 <div class="command-row" style="border-bottom: none;">
-                    <code>/starthere</code>
+                    <div class="command-label"><code>/starthere</code></div>
                     <div>Access the quick start guide for any of the supported game systems.</div>
                 </div>
             </div>
@@ -463,14 +465,15 @@
         </div>
     </section>
 
+    </main>
     <footer style="padding: 60px 0; border-top: 1px solid var(--glass-border); text-align: center; color: var(--text-muted);">
         <div class="container">
             <p>© 2026 DICEwithoutNumber. Built for the community. Supporting Sine Nomine Publishing.</p>
             <p style="font-size: 0.9rem; margin-top: 10px;">Find us at: <strong>dicewithoutnumber.duckdns.org</strong></p>
             <div style="margin-top: 20px; display: flex; justify-content: center; gap: 30px;">
                 <a href="#" style="color: var(--text-muted); text-decoration: none;">Support Server</a>
-                <a href="#" style="color: var(--text-muted); text-decoration: none;">Privacy Policy</a>
-                <a href="#" style="color: var(--text-muted); text-decoration: none;">Terms of Service</a>
+                <a href="/privacy" style="color: var(--text-muted); text-decoration: none;">Privacy Policy</a>
+                <a href="/terms" style="color: var(--text-muted); text-decoration: none;">Terms of Service</a>
             </div>
         </div>
     </footer>

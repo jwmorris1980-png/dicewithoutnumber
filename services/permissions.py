@@ -54,3 +54,27 @@ def is_gm_check():
         return False
     
     return app_commands.check(predicate)
+
+async def is_gm_context(ctx) -> bool:
+    """Prefix-command equivalent of ``is_gm``."""
+    author = ctx.author
+    permissions = getattr(author, "guild_permissions", None)
+    if permissions and (permissions.administrator or permissions.manage_guild):
+        return True
+
+    guild = getattr(ctx, "guild", None)
+    db = getattr(ctx.bot, "db", None)
+    if guild and db:
+        campaign = db.get_campaign(guild.id)
+        if campaign and campaign.get("gm_id") == author.id:
+            return True
+
+        channel = getattr(ctx, "channel", None)
+        if channel:
+            gm_role_id = db.get_setting(channel.id, "gm_role")
+            if gm_role_id:
+                role = guild.get_role(int(gm_role_id))
+                if role and role in getattr(author, "roles", []):
+                    return True
+    return False
+

@@ -4,8 +4,15 @@ from discord.ext import commands
 import random
 import re
 import logging
+import json
+from services.assistant_actions import roll_presentation
+from services.usage_hooks import track_usage
 
 logger = logging.getLogger(__name__)
+
+def roll_again_enabled(bot, user_id):
+    db = getattr(bot, "db", None)
+    return db is None or db.get_setting(f"user:{user_id}", "roll_again", "on") != "off"
 
 async def dice_autocomplete_handler(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
     """Autocomplete for dice expressions, providing common rolls and character-specific stats."""
@@ -39,9 +46,127 @@ async def dice_autocomplete_handler(interaction: discord.Interaction, current: s
 
     return suggestions[:25]
 
+class RollAgainView(discord.ui.View):
+    def __init__(self, cog, user_id, expression, comment, multiplier, hidden=False, modifier=0):
+        super().__init__(timeout=900)
+        self.cog, self.user_id = cog, user_id
+        self.roll = (expression, comment, multiplier)
+        self.hidden, self.modifier = hidden, modifier
+
+    async def interaction_check(self, interaction):
+        if interaction.user.id == self.user_id:
+            return True
+        await interaction.response.send_message("Only the original roller can use this button.", ephemeral=True)
+        return False
+
+    @discord.ui.button(label="Roll Again", style=discord.ButtonStyle.primary, emoji="🎲")
+    async def again(self, interaction, button):
+        if not roll_again_enabled(getattr(self.cog, "bot", None), self.user_id):
+            await interaction.response.send_message("Roll Again is off for your account. Ask me to turn it on if you want it back.", ephemeral=True)
+            return
+        bot = getattr(self.cog, 'bot', None)
+        await track_usage(bot, interaction, 'roll again')
+        try:
+            await interaction.response.defer(ephemeral=self.hidden, thinking=True)
+            await self.cog._perform_roll(interaction, *self.roll, is_hidden=self.hidden, modifier=self.modifier)
+        except Exception:
+            await track_usage(bot, interaction, 'roll again', 'failed')
+            raise
+        await track_usage(bot, interaction, 'roll again', 'returned')
+
+
+class SavedRollView(discord.ui.View):
+    def __init__(self, cog, user_id, rolls):
+        super().__init__(timeout=900)
+        self.cog, self.user_id = cog, user_id
+        self.rolls = dict(rolls)
+        menu = discord.ui.Select(placeholder="Choose a saved roll", options=[
+            discord.SelectOption(label=name, value=name, description=expr[:100])
+            for name, expr in rolls.items()
+        ])
+        menu.callback = self.roll_selected
+        self.add_item(menu)
+
+    async def interaction_check(self, interaction):
+        if interaction.user.id == self.user_id:
+            return True
+        await interaction.response.send_message("These saved rolls belong to another player.", ephemeral=True)
+        return False
+
+    async def roll_selected(self, interaction):
+        name = interaction.data["values"][0]
+        await interaction.response.defer(thinking=True)
+        await self.cog._perform_roll(interaction, self.rolls[name], name, 1)
+
+
 class DiceCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
+
+    def _saved_rolls(self, user_id):
+        return json.loads(self.bot.db.get_setting(f"user:{user_id}", "saved_rolls", "{}"))
+
+    def _natural_flavor(self, user_id, expression, details):
+        if not getattr(self.bot, "db", None) or self.bot.db.get_setting(f"user:{user_id}", "roll_flavor", "off") != "on":
+            return ""
+        pools = re.findall(r"\d*d(\d+)(?:kh|kl|dh|dl|dr|k|d)?\d*", expression.lower())
+        results = re.findall(r"\(([^()]*)\)", details)
+        faces = []
+        for sides, pool in zip(pools, results):
+            if sides == "20":
+                faces.extend(int(face.strip()) for face in pool.split(",") if face.strip().isdigit())
+        lines = []
+        if 20 in faces:
+            lines.append("You are a legend")
+        if 1 in faces:
+            lines.append("The dice have chosen violence")
+        return " | ".join(lines)
+
+    @app_commands.command(name="saveroll", description="Save a personal roll, e.g. Pistol: 1d20+4.")
+    @app_commands.allowed_installs(guilds=True, users=True)
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    async def save_roll(self, interaction: discord.Interaction, name: str, expression: str):
+        name = name.strip()
+        expression = self._quick_die_expression(expression)
+        expression = re.sub(r"\s+", "", expression).lower()
+        if not name or len(name) > 50 or len(expression) > 100:
+            await interaction.response.send_message("Use a name of 1–50 characters and an expression up to 100 characters.", ephemeral=True)
+            return
+        if not re.fullmatch(r"\d*d[1-9]\d*(?:(?:kh|kl|dl|dh|dr|k|d)\d+)?(?:[+-](?:\d*d[1-9]\d*(?:(?:kh|kl|dl|dh|dr|k|d)\d+)?|\d+))*", expression):
+            await interaction.response.send_message("Use a dice expression such as 1d20+4 or 2d6+3.", ephemeral=True)
+            return
+        _, _, error, repeats, end = self.bot.dice_service.parse_and_roll(expression)
+        if error or repeats > 20 or end != len(expression):
+            await interaction.response.send_message("Use a valid dice expression without a comment, such as 2d6+3.", ephemeral=True)
+            return
+        rolls = self._saved_rolls(interaction.user.id)
+        if name not in rolls and len(rolls) >= 25:
+            await interaction.response.send_message("You can save 25 rolls. Remove one with /forgetroll first.", ephemeral=True)
+            return
+        rolls[name] = expression
+        self.bot.db.set_setting(f"user:{interaction.user.id}", "saved_rolls", json.dumps(rolls))
+        await interaction.response.send_message("Saved! Use /savedrolls to choose and roll it.", ephemeral=True)
+
+    @app_commands.command(name="savedrolls", description="Choose one of your saved rolls and roll it.")
+    @app_commands.allowed_installs(guilds=True, users=True)
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    async def saved_rolls(self, interaction: discord.Interaction):
+        rolls = self._saved_rolls(interaction.user.id)
+        if not rolls:
+            await interaction.response.send_message("No saved rolls yet. Use /saveroll with a name and expression.", ephemeral=True)
+            return
+        await interaction.response.send_message("Choose a roll below. The result will be posted in this channel.", view=SavedRollView(self, interaction.user.id, rolls), ephemeral=True)
+
+    @app_commands.command(name="forgetroll", description="Remove one of your saved rolls by name.")
+    @app_commands.allowed_installs(guilds=True, users=True)
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    async def forget_roll(self, interaction: discord.Interaction, name: str):
+        rolls = self._saved_rolls(interaction.user.id)
+        if rolls.pop(name.strip(), None) is None:
+            await interaction.response.send_message("No saved roll has that name.", ephemeral=True)
+            return
+        self.bot.db.set_setting(f"user:{interaction.user.id}", "saved_rolls", json.dumps(rolls))
+        await interaction.response.send_message("Saved roll removed.", ephemeral=True)
 
     @staticmethod
     def _find_exact_named_value(values, requested_name):
@@ -75,6 +200,13 @@ class DiceCog(commands.Cog):
 
         return expression
 
+    @staticmethod
+    def _quick_die_expression(expression):
+        expression = str(expression or "").strip()
+        if re.fullmatch(r"\d+(?:\s*[+-]\s*\d+)?", expression):
+            return "1d" + re.sub(r"\s+", "", expression)
+        return expression
+
     def _extract_target(self, expression):
         match = re.search(
             r"\btarget\s+(?:(?P<direction1>high|higher|over|above|low|lower|under|below)\s+)?(?P<number>-?\d+)(?:\s+(?P<direction2>high|higher|over|above|low|lower|under|below))?\b",
@@ -99,19 +231,29 @@ class DiceCog(commands.Cog):
         return f" vs {label} **{target}**: **{outcome}**"
 
     @app_commands.command(name="roll", description="Roll a dice expression (e.g. 1d20+5, 2d6+1d4, 4d6kh3)")
-    @app_commands.describe(expression="Dice expression", comment="Optional comment", multiplier="Repeat roll")
-    @app_commands.autocomplete(expression=dice_autocomplete_handler)
-    async def roll_slash(self, interaction: discord.Interaction, expression: str, comment: str = None, multiplier: int = 1):
+    @app_commands.describe(expression="Dice expression; add adv or dis for advantage/disadvantage, e.g. 1d20+5 adv",comment="Optional comment", multiplier="Repeat roll", modifier="Bonus or penalty added to each roll")
+    async def roll_slash(self, interaction: discord.Interaction, expression: str, modifier: int = 0, comment: str = None, multiplier: int = 1):
         if not interaction.response.is_done(): await interaction.response.defer()
-        await self._perform_roll(interaction, expression, comment, multiplier)
+        await self._perform_roll(interaction, expression, comment, multiplier, modifier=modifier)
 
-    @commands.command(name="roll", aliases=["r"], help="Roll dice. Usage: !roll 1d20+5, !roll 3x 2d6")
+    @app_commands.command(name="d", description="Quick roll: enter 20+2 for 1d20+2.")
+    @app_commands.describe(expression="Die sides and modifier, e.g. 20+2", threshold="Target number for success", roll_under="Succeed at or below the threshold instead")
+    @app_commands.allowed_installs(guilds=True, users=True)
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    async def die_slash(self, interaction: discord.Interaction, expression: str, threshold: int = None, roll_under: bool = False):
+        if not interaction.response.is_done(): await interaction.response.defer()
+        expression = self._quick_die_expression(expression)
+        if threshold is not None:
+            expression, _, _ = self._extract_target(expression)
+            expression += f" target {'low ' if roll_under else ''}{threshold}"
+        await self._perform_roll(interaction, expression, None, 1)
+
+    @commands.command(name="roll", aliases=["r"], help="Roll dice. Usage: !roll 1d20+5, !roll 1d20+5 adv, !roll 3x 2d6")
     async def roll_prefix(self, ctx, *, expression: str):
         await self._perform_roll(ctx, expression, None, 1)
 
     @app_commands.command(name="gmroll", description="Perform a hidden GM roll (only visible to you).")
     @app_commands.describe(expression="Dice expression", comment="Optional comment", multiplier="Repeat roll")
-    @app_commands.autocomplete(expression=dice_autocomplete_handler)
     async def gmroll_slash(self, interaction: discord.Interaction, expression: str, comment: str = None, multiplier: int = 1):
         if not interaction.response.is_done(): await interaction.response.defer(ephemeral=True)
         await self._perform_roll(interaction, expression, comment, multiplier, is_hidden=True)
@@ -120,9 +262,26 @@ class DiceCog(commands.Cog):
     async def gmroll_prefix(self, ctx, *, expression: str):
         await self._perform_roll(ctx, expression, None, 1, is_hidden=True)
 
-    async def _perform_roll(self, target, expression, comment, multiplier, is_hidden=False):
+    async def _perform_roll(self, target, expression, comment, multiplier, is_hidden=False, modifier=0, targeting=False):
+        from services.channel_game import initiative_request, initiative_expression, selected_game
+        initiative_bonus = initiative_request(expression)
+        if initiative_bonus is not None:
+            try:
+                expression, label = initiative_expression(selected_game(self.bot.db, target), initiative_bonus)
+            except ValueError as exc:
+                send = target.followup.send if isinstance(target, discord.Interaction) else target.send
+                await send(str(exc))
+                return
+            comment = comment or label
+        original_expression = expression
         is_int = isinstance(target, discord.Interaction)
         user = target.user if is_int else target.author
+        # Optional "adv" / "dis" keyword: a single d20 becomes 2d20 keep highest / lowest.
+        from services.roll_mode import extract_mode, apply_mode
+        expression, roll_mode = extract_mode(expression)
+        expression = apply_mode(expression, roll_mode)
+        if modifier:
+            expression = f"{expression}{modifier:+d}"
         expression = self._normalize_iterations(expression)
         expression, target_number, target_direction = self._extract_target(expression)
         
@@ -135,7 +294,9 @@ class DiceCog(commands.Cog):
             return
 
         all_results_msg = ""
-        
+        apply_parts = []  # single rolls, for the "Apply to…" button
+        animation = None  # (sides, [(face, kept)], total, natural) of the first single roll, for the rolling-dice GIF
+
         for sub_expr in sub_expressions:
             # Initial parse to check for in-string multiples and errors
             _, _, err, in_string_repeats, end_idx = self.bot.dice_service.parse_and_roll(sub_expr)
@@ -171,10 +332,28 @@ class DiceCog(commands.Cog):
                 line = f"↳ Roll {i+1}: {details} = **{total}**\n" if total_executions > 1 else f"↳ Result: {details} = **{total}**\n"
                 if target_number is not None:
                     line = line.rstrip() + self._format_target_result(total, target_number, target_direction) + "\n"
+                flavor = self._natural_flavor(user.id, sub_expr, details)
+                if flavor:
+                    line += f"_{flavor}_\n"
                 msg += line
                 total_sum += total
                 
             if total_executions > 1: msg += f"↳ **Grand Total:** {total_sum}\n"
+            elif total_executions == 1:
+                if animation is None:
+                    die = re.search(r"d(\d+)", display_expr[:end_idx], re.I)
+                    if die:
+                        pool = re.search(r"\(([^()]*)\)", details)
+                        faces = []  # [(value, kept)]; dropped dice are written ~~like this~~
+                        for item in (pool.group(1).split(",") if pool else []):
+                            number = re.search(r"\d+", item)
+                            if number:
+                                faces.append((int(number.group()), "~~" not in item))
+                        natural = next((v for v, kept in faces if kept), None)
+                        animation = (int(die.group(1)), faces, total_sum, natural)
+                raw_label = display_expr[end_idx:].strip()
+                apply_parts.append({"text": f"{actual_comment or ''} {raw_label}", "label": actual_comment or raw_label,
+                                    "total": total_sum, "details": details, "dice": display_expr[:end_idx]})
             all_results_msg += msg + "\n"
 
         display_name = discord.utils.escape_markdown(
@@ -185,7 +364,18 @@ class DiceCog(commands.Cog):
         send = target.followup.send if is_int else target.send
         # Roll output should never ping users or roles, including mentions in comments.
         kwargs = {"allowed_mentions": discord.AllowedMentions.none()}
-        
+        # Only attach the Roll Again button when it's on; slash-command followups reject view=None.
+        if roll_again_enabled(self.bot, user.id):
+            kwargs["view"] = RollAgainView(self, user.id, original_expression, comment, multiplier, is_hidden, modifier)
+        guild_id = target.guild_id if is_int else getattr(getattr(target, "guild", None), "id", None)
+        channel_id = target.channel_id if is_int else getattr(getattr(target, "channel", None), "id", None)
+        if targeting and not is_hidden and guild_id and channel_id:
+            from services.spell_targets import summarize, apply_view
+            # targeting is True or the clicked panel button's label (which can carry a spell's save DC).
+            summary = summarize(apply_parts, targeting if isinstance(targeting, str) else "")
+            if summary:
+                kwargs["view"] = apply_view(self.bot, user.id, guild_id, channel_id, summary, view=kwargs.get("view"))
+
         if is_hidden:
             if is_int:
                 kwargs['ephemeral'] = True
@@ -197,6 +387,34 @@ class DiceCog(commands.Cog):
                     pass
                 final_msg = f"🕵️ **GM Roll by {display_name}**\n|| {all_results_msg.strip()} ||\n_*(Note: Discord only allows 'hidden windows' for Slash Commands! Use `/gmroll` next time!)*_"
 
+        final_msg, presentation = roll_presentation(
+            getattr(self.bot, "db", None), user.id, final_msg, hidden=is_hidden and not is_int)
+        kwargs.update(presentation)
+        db = getattr(self.bot, "db", None)
+        # roll_animation: "on" (wide, every die rolls across), "small" (one die in the corner) or "off".
+        animation_mode = "on" if db is None else db.get_setting(f"user:{user.id}", "roll_animation", "on")
+        if animation and animation_mode != "off" and not (is_hidden and not is_int):
+            try:
+                import asyncio
+                import io
+                from services.dice_animation import roll_banner, roll_gif
+                sides, faces, total, natural = animation
+                if animation_mode == "small":
+                    gif = await asyncio.to_thread(roll_gif, sides, total, natural)
+                else:
+                    gif = await asyncio.to_thread(roll_banner, sides, faces, total, natural)
+                embed = kwargs.get("embed")
+                if embed is None and final_msg and len(final_msg) <= 4096:
+                    embed, final_msg = discord.Embed(description=final_msg, color=discord.Color.blurple()), None
+                if embed is not None:
+                    if animation_mode == "small":
+                        embed.set_thumbnail(url="attachment://roll.gif")
+                    else:
+                        embed.set_image(url="attachment://roll.gif")
+                    kwargs["embed"] = embed
+                    kwargs["file"] = discord.File(io.BytesIO(gif), filename="roll.gif")
+            except Exception:
+                logging.getLogger(__name__).exception("Dice animation failed; sending the roll without it")
         await send(final_msg, **kwargs)
 
 
@@ -326,6 +544,9 @@ class DiceCog(commands.Cog):
         total, details, err, _, _ = self.bot.dice_service.parse_and_roll(expression)
         
         embed = discord.Embed(title=f"⚔️ Attack: {w_name}", color=discord.Color.red())
+        flavor = self._natural_flavor(user.id, expression, details)
+        if flavor:
+            embed.description = flavor
         embed.add_field(name="Result", value=f"**{total}**", inline=True)
         embed.add_field(name="Details", value=f"{details} = {total}", inline=False)
         embed.set_footer(text=f"Playing as {char_data['name']} | Rolled by {user.display_name}")
@@ -335,3 +556,5 @@ class DiceCog(commands.Cog):
 
 async def setup(bot):
     await bot.add_cog(DiceCog(bot))
+    from cogs.play_tools import PlayToolsCog
+    await bot.add_cog(PlayToolsCog(bot))

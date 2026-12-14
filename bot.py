@@ -8,12 +8,14 @@ import asyncio
 import json
 import copy
 import re
+from collections import deque
 from pathlib import Path
 from services.database import DatabaseService
 from services.web_service import WebService
 from services.localization_service import LocalizationService
 from services.dice_service import DiceService
 from services.secret_loader import load_project_env
+from services.roll_shortcuts import handle_roll_shortcut
 
 # Initialize Localization
 localizer = LocalizationService()
@@ -25,14 +27,17 @@ class MyTranslator(app_commands.Translator):
             return None
         return localizer.translate(string.message, locale.value[:2])
 
-# Configure logging
+# Configure logging. force=True: an imported module (ai_service) calls basicConfig
+# first, which otherwise turns this call into a no-op and leaves bot_new.log empty.
+import logging.handlers
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s [%(levelname)s] %(name)s: %(message)s',
     handlers=[
-        logging.FileHandler("bot_new.log", encoding='utf-8'),
+        logging.handlers.RotatingFileHandler("bot_new.log", maxBytes=5_000_000, backupCount=3, encoding='utf-8'),
         logging.StreamHandler()
-    ]
+    ],
+    force=True,
 )
 logger = logging.getLogger('discord')
 
@@ -50,7 +55,7 @@ class WithoutNumberBot(commands.Bot):
         intents = discord.Intents.default()
         intents.message_content = True
         super().__init__(
-            command_prefix=('!', '/'), 
+            command_prefix=('!', '?', '/'), 
             intents=intents,
             help_command=None,
             case_insensitive=True
@@ -76,6 +81,34 @@ class WithoutNumberBot(commands.Bot):
         self.tree.on_error = self.on_tree_error
         self.tree.interaction_check = self._feature_interaction_check
         self._health_writer_task = None
+        self.command_traces = deque(maxlen=200)
+
+    @staticmethod
+    def _safe_trace_value(value):
+        value = str(value)
+        return value[:160] + ("…" if len(value) > 160 else "")
+
+    def _record_command_trace(self, *, source, name, user, guild_id, channel_id, options=None, error=None):
+        """Keep a small, structured diagnostic trail without recording secrets or ticket text."""
+        sensitive = {"token", "password", "secret", "key", "content", "description", "body", "url"}
+        safe_options = {
+            str(key): "[redacted]" if str(key).lower() in sensitive else self._safe_trace_value(value)
+            for key, value in (options or {}).items()
+        }
+        trace = {
+            "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+            "source": source,
+            "command": name,
+            "user_id": getattr(user, "id", None),
+            "guild_id": guild_id,
+            "channel_id": channel_id,
+            "options": safe_options,
+        }
+        if error:
+            trace["error"] = self._safe_trace_value(error)
+        self.command_traces.append(trace)
+        logger.info("Command trace: %s", json.dumps(trace, ensure_ascii=False))
+        return trace
 
     async def _write_health_loop(self):
         """Expose gateway readiness to the independent Oracle watchdog."""
@@ -84,6 +117,7 @@ class WithoutNumberBot(commands.Bot):
                 "updated_at": int(datetime.datetime.now().timestamp()),
                 "ready": self.is_ready(),
                 "latency": self.latency,
+                "usage_analytics": getattr(self.get_cog("UsageCog"), "status", "unavailable"),
             }
             try:
                 temp_path = BOT_HEALTH_FILE.with_suffix(".tmp")
@@ -141,6 +175,7 @@ class WithoutNumberBot(commands.Bot):
             logger.error(f"Failed to sync identity: {e}", exc_info=True)
 
     async def on_tree_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError):
+        self.dispatch("usage_slash_error", interaction, error)
         logger.error(f"Slash command error: {error}", exc_info=True)
         self.db.log_runtime_error(
             "slash_command",
@@ -151,6 +186,15 @@ class WithoutNumberBot(commands.Bot):
             guild_id=interaction.guild_id,
             channel_id=getattr(interaction.channel, "id", None),
         )
+        # Tell the user something went wrong instead of leaving "is thinking..." forever.
+        try:
+            if interaction.response.is_done():
+                await interaction.followup.send(f"Sorry, that command failed: `{error}`", ephemeral=True)
+            else:
+                await interaction.response.send_message(f"Sorry, that command failed: `{error}`", ephemeral=True)
+        except Exception:
+            pass
+
     async def _feature_interaction_check(self, interaction: discord.Interaction) -> bool:
         features = self.get_cog("FeaturesCog")
         if not features or not features.is_user_muted(interaction.user.id):
@@ -189,10 +233,26 @@ class WithoutNumberBot(commands.Bot):
     async def on_interaction(self, interaction: discord.Interaction):
         if interaction.type == discord.InteractionType.application_command:
             command_path = self._interaction_command_path(interaction)
+            options = self._interaction_option_map(interaction)
+            self._record_command_trace(
+                source="slash",
+                name=f"/{command_path}",
+                user=interaction.user,
+                guild_id=interaction.guild_id,
+                channel_id=getattr(interaction.channel, "id", None),
+                options=options,
+            )
             logger.info(
                 f"Interaction: /{command_path} from {interaction.user} (ID: {interaction.user.id})"
             )
             if self._is_dice_interaction(interaction):
+                logger.info(
+                    "Dice interaction: /%s expression=%r modifier=%r multiplier=%r",
+                    command_path,
+                    options.get("expression"),
+                    options.get("modifier"),
+                    options.get("multiplier"),
+                )
                 asyncio.create_task(self._dice_interaction_watchdog(interaction))
 
     def _interaction_command_path(self, interaction: discord.Interaction) -> str:
@@ -203,6 +263,16 @@ class WithoutNumberBot(commands.Bot):
     def _is_dice_interaction(self, interaction: discord.Interaction) -> bool:
         data = interaction.data or {}
         return data.get("name") in {"roll", "gmroll", "multiroll", "skill", "attack"}
+
+    @staticmethod
+    def _interaction_option_map(interaction: discord.Interaction) -> dict:
+        """Flatten top-level slash-command options without logging free-form comments."""
+        data = interaction.data or {}
+        return {
+            option["name"]: option.get("value")
+            for option in data.get("options") or []
+            if isinstance(option, dict) and "name" in option
+        }
 
     async def _dice_interaction_watchdog(self, interaction: discord.Interaction):
         """Fallback for dice slash commands if the main response path stalls."""
@@ -221,22 +291,19 @@ class WithoutNumberBot(commands.Bot):
 
             data = interaction.data or {}
             name = data.get("name")
-            options = data.get("options") or []
-            option_map = {}
-            for option in options:
-                if isinstance(option, dict) and "name" in option:
-                    option_map[option["name"]] = option.get("value")
+            option_map = self._interaction_option_map(interaction)
 
             if name == "roll":
                 expression = option_map.get("expression")
                 comment = option_map.get("comment")
                 multiplier = int(option_map.get("multiplier") or 1)
+                modifier = int(option_map.get("modifier") or 0)
                 if not expression:
                     await interaction.response.send_message("Missing dice expression.", ephemeral=True)
                     return
                 await interaction.response.defer()
-                await dice_cog._perform_roll(interaction, expression, comment, multiplier)
-                logger.warning(f"Recovered stalled /roll for {interaction.user}")
+                await dice_cog._perform_roll(interaction, expression, comment, multiplier, modifier=modifier)
+                logger.warning(f"Recovered stalled /roll for {interaction.user} (modifier={modifier})")
                 return
 
             if name == "gmroll":
@@ -281,9 +348,10 @@ class WithoutNumberBot(commands.Bot):
             'cogs.help', 'cogs.tracker', 'cogs.rules_specific', 'cogs.sandbox',
             'cogs.faction', 'cogs.party', 'cogs.campaign', 'cogs.wizard',
             'cogs.maintenance', 'cogs.ships', 'cogs.intro', 'cogs.storyteller',
+            'cogs.character_panel_trial',
             'cogs.map_commands', 'cogs.asset_library', 'cogs.channel_mgmt', 'cogs.polls',
-            'cogs.voice_access', 'cogs.tickets', 'cogs.accessibility', 'cogs.features',
-            'cogs.gm_mode'
+            'cogs.voice_access', 'cogs.tickets', 'cogs.accessibility', 'cogs.features', 'cogs.assistant',
+            'cogs.gm_mode', 'cogs.character_journal', 'cogs.usage', 'cogs.gridmap'
         ]
         for cog in cogs:
             try:
@@ -373,6 +441,14 @@ class WithoutNumberBot(commands.Bot):
         await self.send_alert(f"⚠️ **System Error in {event}**\n```python\n{args}\n```")
 
     async def on_command_error(self, ctx, error):
+        self._record_command_trace(
+            source="prefix-error",
+            name=f"!{getattr(ctx.command, 'qualified_name', 'unknown')}",
+            user=ctx.author,
+            guild_id=getattr(ctx.guild, "id", None),
+            channel_id=getattr(ctx.channel, "id", None),
+            error=error,
+        )
         if isinstance(error, commands.CommandNotFound):
             return
         
@@ -440,6 +516,12 @@ class WithoutNumberBot(commands.Bot):
             if content not in {"!features on bot", "/features on bot", "features on bot"}:
                 return
 
+        if await self._handle_character_sheet_drop(message):
+            return
+
+        if await handle_roll_shortcut(self, message):
+            return
+
         logger.info(
             f"on_message: guild={getattr(message.guild, 'id', 'dm')} "
             f"channel={getattr(message.channel, 'id', 'unknown')} "
@@ -449,6 +531,17 @@ class WithoutNumberBot(commands.Bot):
         # Debug log for prefix detection
         if message.content.startswith(self.command_prefix):
             logger.info(f"Command detected: {message.content} from {message.author}")
+            command_text = message.content.lstrip("!/?").strip()
+            command_name, _, args = command_text.partition(" ")
+            options = {"args": args} if command_name.lower() not in {"ticket", "import", "importjson"} else {"args": "[redacted]"}
+            self._record_command_trace(
+                source="prefix",
+                name=f"!{command_name.lower() or 'unknown'}",
+                user=message.author,
+                guild_id=getattr(message.guild, "id", None),
+                channel_id=getattr(message.channel, "id", None),
+                options=options,
+            )
 
         if message.content and message.content.lower().startswith("!debugroll"):
             await self._handle_debug_roll(message)
@@ -487,6 +580,11 @@ class WithoutNumberBot(commands.Bot):
                 if handled:
                     return
 
+            if message.content.startswith("!"):
+                sheet_cog = self.get_cog("CharacterSheetCog")
+                if sheet_cog and await sheet_cog.handle_quick_character_switch(message):
+                    return
+
         if message.content.startswith(self.command_prefix):
             await self.process_commands(message)
         elif self.user.mentioned_in(message):
@@ -522,7 +620,6 @@ class WithoutNumberBot(commands.Bot):
                 "show character sheet": "!sheet",
                 "show map": "!map",
                 "open map": "!map",
-                "i need help": "!help",
                 "show commands": "!help",
                 "open menu": "!menu",
                 "game master mode": "!gmmode",
@@ -533,6 +630,9 @@ class WithoutNumberBot(commands.Bot):
             if shortcut:
                 command_message = copy.copy(message)
                 command_message.content = shortcut
+                usage = self.get_cog("UsageCog")
+                if usage:
+                    usage.exclude_message(message.id)
                 await self.process_commands(command_message)
                 return True
 
@@ -562,7 +662,13 @@ class WithoutNumberBot(commands.Bot):
                     )
                     return True
 
-            return await self._handle_bare_command(message)
+            assistant = self.get_cog("AssistantCog")
+            if assistant and await assistant.handle_message(message):
+                return True
+
+            # Only the focused voice parsers above may run without ! or /.  Do
+            # not treat ordinary conversation as an arbitrary bot command.
+            return False
         except Exception as e:
             logger.error(f"Natural voice command failed: {e}", exc_info=True)
             try:
@@ -572,67 +678,12 @@ class WithoutNumberBot(commands.Bot):
             return True
 
     async def _handle_character_sheet_drop(self, message: discord.Message) -> bool:
-        """Automatically import a character when a player simply drops their sheet."""
-        sheet_cog = self.get_cog("CharacterSheetCog")
-        if not sheet_cog or not message.guild:
-            return False
-
-        content = str(message.content or "").strip()
-        google_match = re.search(
-            r"https://docs\.google\.com/spreadsheets/d/[A-Za-z0-9_-]+[^\s]*",
-            content,
-            re.IGNORECASE,
-        )
-        attachment = None
-        if len(getattr(message, "attachments", [])) == 1:
-            candidate = message.attachments[0]
-            if str(candidate.filename or "").lower().endswith((".csv", ".txt", ".json")):
-                attachment = candidate
-
-        # Only treat an attachment as a sheet drop when there is no unrelated message text.
-        if not google_match and not (attachment and not content):
-            return False
-
-        await message.channel.send("Character sheet detected. Importing it now...")
-        url = google_match.group(0) if google_match else None
-        char_data, error, source_url = await sheet_cog._load_sheet_source(url, attachment)
-        if error:
-            await message.channel.send(sheet_cog._sheet_import_error(error))
-            return True
-
-        await sheet_cog._save_imported_character(
-            message,
-            char_data,
-            source_url=source_url,
-            source_name="dropped character sheet",
-        )
-        return True
+        from services.sheet_drop import handle_sheet_drop
+        return await handle_sheet_drop(self, message)
 
     async def _handle_bare_command(self, message: discord.Message) -> bool:
-        """Run a single-line registered command without requiring ! or /."""
-        content = " ".join(str(message.content).strip().split())
-        if not content or "\n" in str(message.content) or "\r" in str(message.content):
-            return False
-
-        command_name = content.split(maxsplit=1)[0].lower()
-        command = self.get_command(command_name)
-        if not command:
-            return False
-
-        # Do not treat ordinary one-word chat as an incomplete command.
-        if " " not in content:
-            if isinstance(command, commands.Group):
-                return False
-            if any(getattr(parameter, "required", False) for parameter in command.clean_params.values()):
-                return False
-
-        # A shallow copy preserves attachments, author, channel, and permissions
-        # while allowing discord.py's normal command parser to see a prefix.
-        command_message = copy.copy(message)
-        command_message.content = f"!{content}"
-        logger.info(f"Bare command interpreted as: {command_message.content} from {message.author}")
-        await self.process_commands(command_message)
-        return True
+        """Legacy hook retained so old callers cannot reinterpret chat as commands."""
+        return False
 
     def _parse_catchup_request(self, content: str) -> int | None:
         text = " ".join(str(content).strip().lower().split())
@@ -908,7 +959,8 @@ if __name__ == '__main__':
         app_commands.Choice(name="Bahasa Indonesia", value="id")
     ]
 
-    @bot.tree.command(name="language", description="Set your preferred language for bot responses.")
+    # These local helper slash forms were never globally published. Keep their
+    # prefix equivalents without consuming the 100 global-command slots.
     @app_commands.describe(lang="Choose a language from the list")
     @app_commands.choices(lang=LANG_CHOICES)
     async def language_set_bot(interaction: discord.Interaction, lang: str):
@@ -932,7 +984,6 @@ if __name__ == '__main__':
         msg = localizer.translate("commands.lang_set_success", lang, lang=lang.upper())
         await ctx.send(msg)
 
-    @bot.tree.command(name="health", description="Run bot diagnostics.")
     async def health_slash(interaction: discord.Interaction):
         await perform_health_check(interaction)
 
@@ -940,7 +991,6 @@ if __name__ == '__main__':
     async def health_prefix(ctx):
         await perform_health_check(ctx)
 
-    @bot.tree.command(name="debugstatus", description="Show live interaction diagnostics.")
     async def debugstatus_slash(interaction: discord.Interaction):
         data = interaction.data or {}
         payload = {
@@ -959,7 +1009,19 @@ if __name__ == '__main__':
             ephemeral=True,
         )
 
-    @bot.tree.command(name="echo", description="Echo text back to you.")
+    @bot.tree.command(name="debugtrace", description="Show recent command traces (bot owner only).")
+    @app_commands.describe(limit="Number of recent records (1-20)")
+    async def debugtrace_slash(interaction: discord.Interaction, limit: int = 10):
+        owner_id = (await bot.application_info()).owner.id
+        if interaction.user.id != owner_id:
+            await interaction.response.send_message("❌ This command is restricted to the bot owner.", ephemeral=True)
+            return
+        records = list(bot.command_traces)[-max(1, min(limit, 20)):]
+        rendered = json.dumps(records, indent=2, ensure_ascii=False)
+        if len(rendered) > 1900:
+            rendered = rendered[-1900:]
+        await interaction.response.send_message(f"```json\n{rendered}\n```", ephemeral=True)
+
     @app_commands.describe(text="Text to echo back")
     async def echo_slash(interaction: discord.Interaction, text: str):
         await interaction.response.send_message(text)
@@ -968,7 +1030,6 @@ if __name__ == '__main__':
     async def echo_prefix(ctx, *, text: str):
         await ctx.send(text)
 
-    @bot.tree.command(name="findchannel", description="Find visible text channels and show clickable jump links.")
     @app_commands.describe(query="Part of a channel or category name")
     async def findchannel_slash(interaction: discord.Interaction, query: str = ""):
         await interaction.client.send_channel_finder(interaction, query)
@@ -977,7 +1038,6 @@ if __name__ == '__main__':
     async def findchannel_prefix(ctx, *, query: str = ""):
         await ctx.bot.send_channel_finder(ctx, query)
 
-    @bot.tree.command(name="debugperm", description="Show channel and permission diagnostics for this bot.")
     async def debugperm_slash(interaction: discord.Interaction):
         if not interaction.guild or not interaction.channel:
             await interaction.response.send_message("❌ This command only works in a server channel.", ephemeral=True)

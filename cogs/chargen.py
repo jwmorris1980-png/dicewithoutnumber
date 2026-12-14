@@ -174,7 +174,7 @@ class CharGenCog(commands.Cog):
         return embed
 
     # --- SWN Commands ---
-    @app_commands.command(name="swn", description="Generate a random Level 1 Stars Without Number character")
+    @app_commands.command(name="swnc", description="Generate a random Level 1 Stars Without Number character")
     @app_commands.describe(replace_stat="Choose which attribute to set to 14. If left blank, replaces the lowest.")
     @app_commands.choices(replace_stat=[
         app_commands.Choice(name="Strength", value="Strength"),
@@ -293,3 +293,5 @@ class CharGenCog(commands.Cog):
 
 async def setup(bot):
     await bot.add_cog(CharGenCog(bot))
+    from cogs.game_session import GameSessionCog
+    await bot.add_cog(GameSessionCog(bot))

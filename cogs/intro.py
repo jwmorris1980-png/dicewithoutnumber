@@ -55,31 +55,7 @@ class IntroCog(commands.Cog):
     async def starthere_slash(self, interaction: discord.Interaction, system: str):
         await self._send_intro(interaction, system)
 
-    # Shorthand aliases for slash commands
-    @app_commands.command(name="swnhelp", description="Quick start guide for Stars Without Number.")
-    async def swnhelp_slash(self, interaction: discord.Interaction):
-        await self._send_intro(interaction, "SWN")
-
-    @app_commands.command(name="wwnhelp", description="Quick start guide for Worlds Without Number.")
-    async def wwnhelp_slash(self, interaction: discord.Interaction):
-        await self._send_intro(interaction, "WWN")
-
-    @app_commands.command(name="cwnhelp", description="Quick start guide for Cities Without Number.")
-    async def cwnhelp_slash(self, interaction: discord.Interaction):
-        await self._send_intro(interaction, "CWN")
-
-    @app_commands.command(name="starthereswn", description="Quick start guide for Stars Without Number.")
-    async def starthereswn_slash(self, interaction: discord.Interaction):
-        await self._send_intro(interaction, "SWN")
-
-    @app_commands.command(name="startherewwn", description="Quick start guide for Worlds Without Number.")
-    async def startherewwn_slash(self, interaction: discord.Interaction):
-        await self._send_intro(interaction, "WWN")
-
-    @app_commands.command(name="startherecwn", description="Quick start guide for Cities Without Number.")
-    async def startherecwn_slash(self, interaction: discord.Interaction):
-        await self._send_intro(interaction, "CWN")
-
+    # Slash guides use /starthere system:... to reserve slots for game commands.
     # Prefix aliases
     @commands.command(name="starthere", aliases=["swnhelp", "wwnhelp", "cwnhelp", "sintro", "wintro", "cintro", "starthereswn", "startherewwn", "startherecwn"], help="Get a quick start guide. Usage: !starthere [SWN|WWN|CWN] or !swnhelp, !wwnhelp, etc.")
     async def starthere_text(self, ctx, system: str = None):

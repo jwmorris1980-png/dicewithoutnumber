@@ -4,3 +4,6 @@ Pillow
 aiohttp
 paramiko
 scp
+requests
+openpyxl
+tzdata

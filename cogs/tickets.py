@@ -1,10 +1,12 @@
 import datetime
+import logging
 import secrets
 
 import discord
 from discord import app_commands
 from discord.ext import commands
 
+logger = logging.getLogger("discord")
 
 class TicketReplyModal(discord.ui.Modal, title="Reply to support ticket"):
     message = discord.ui.TextInput(label="Message", style=discord.TextStyle.paragraph, max_length=1200)
@@ -50,7 +52,22 @@ class TicketCog(commands.Cog):
 
     async def _is_owner(self, user):
         app = await self.bot.application_info()
-        return user.id == app.owner.id
+        # Team-owned apps expose a placeholder in app.owner, not the human owner.
+        team = getattr(app, "team", None)
+        owner_id = team.owner_id if team is not None else app.owner.id
+        return user.id == owner_id
+
+    @commands.Cog.listener()
+    async def on_interaction(self, interaction):
+        if interaction.type != discord.InteractionType.component or not interaction.guild_id or not interaction.message:
+            return
+        if not (interaction.message.content or '').startswith(('**Character sheet**', '**Your characters**', '**Manage character', '**Quick rolls')):
+            return
+        controls = [item for row in interaction.message.components for item in getattr(row, 'children', [])]
+        clicked = next((item for item in controls if getattr(item, 'custom_id', None) == interaction.data.get('custom_id')), None)
+        if clicked:
+            from services.panel_diagnostics import record
+            record(self.bot, interaction, 'Clicked ' + (getattr(clicked, 'label', None) or 'menu'), controls)
 
     async def _respond(self, target, message, *, ephemeral=True):
         if isinstance(target, discord.Interaction):
@@ -94,6 +111,21 @@ class TicketCog(commands.Cog):
         await self.bot.send_alert(report)
         await self.bot.alert_owner(report)
 
+    async def _reporter_left_ticket_guild(self, ticket):
+        guild_id = ticket.get("guild_id")
+        if not guild_id:
+            return False
+        guild = self.bot.get_guild(int(guild_id)) if hasattr(self.bot, "get_guild") else None
+        if not guild or guild.get_member(int(ticket["user_id"])):
+            return False
+        try:
+            await guild.fetch_member(int(ticket["user_id"]))
+        except discord.NotFound:
+            return True
+        except discord.HTTPException as exc:
+            logger.warning("Ticket %s membership check failed: %s", ticket["ticket_id"], exc)
+        return False
+
     async def _submit(self, target, details, command=None, ticket_id=None):
         is_interaction = isinstance(target, discord.Interaction)
         user = target.user if is_interaction else target.author
@@ -120,7 +152,11 @@ class TicketCog(commands.Cog):
             self.bot.db.add_support_ticket_message(ticket_id, user.id, str(user), "reporter", details[:1200])
             ticket = self.bot.db.get_support_ticket(ticket_id)
             await self._notify_owner(ticket)
-            await self._respond(target, f"Your follow-up was added to ticket **{ticket_id}**.")
+            await self._respond(
+                target,
+                f"Your follow-up was added to ticket **{ticket_id}**. "
+                "The automated repair monitor will re-check the ticket shortly.",
+            )
             return
 
         ticket_id = self._ticket_id()
@@ -138,7 +174,8 @@ class TicketCog(commands.Cog):
         await self._notify_owner(self.bot.db.get_support_ticket(ticket_id))
         await self._respond(
             target,
-            f"Ticket **{ticket_id}** was sent to the bot owner.\n"
+            f"Ticket **{ticket_id}** entered the automated investigation queue. "
+            "The repair monitor will inspect it shortly and will only close it after a verified fix or owner response.\n"
             f"Add more information later with `/ticket details:<message> ticket_id:{ticket_id}`.",
         )
 
@@ -156,10 +193,19 @@ class TicketCog(commands.Cog):
             return
 
         message = " ".join((message or "").strip().split())
-        if message:
-            self.bot.db.add_support_ticket_message(ticket_id, user.id, str(user), "owner", message[:1200])
-        if close:
+        if close and await self._reporter_left_ticket_guild(ticket):
+            if message:
+                self.bot.db.add_support_ticket_message(ticket_id, user.id, str(user), "owner", message[:1200])
             self.bot.db.set_support_ticket_status(ticket_id, "closed")
+            await self._respond(
+                target,
+                f"Ticket **{ticket_id}** closed. Reporter has left the originating server, so no DM was sent.",
+            )
+            return
+
+        if self.bot.db.get_setting(f"user:{ticket['user_id']}", "feature:bot_interactions") == "off":
+            await self._respond(target, f"Ticket **{ticket_id}** reporter has opted out of DICE contact. No DM sent; ticket unchanged.")
+            return
 
         delivered = False
         try:
@@ -171,12 +217,106 @@ class TicketCog(commands.Cog):
                 f"{message or 'Your ticket has been closed.'}{status_text}{followup_text}"
             )
             delivered = True
+        except (discord.Forbidden, discord.HTTPException, discord.NotFound) as exc:
+            logger.warning("Ticket %s reporter DM failed: %s", ticket_id, exc)
         except Exception:
-            delivered = False
+            logger.exception("Ticket %s reporter DM failed unexpectedly", ticket_id)
 
-        action = "closed" if close else "replied to"
-        delivery = "Reporter notified by DM." if delivered else "DM delivery failed."
+        if message:
+            self.bot.db.add_support_ticket_message(ticket_id, user.id, str(user), "owner", message[:1200])
+        closed = close and delivered
+        if closed:
+            self.bot.db.set_support_ticket_status(ticket_id, "closed")
+
+        action = "closed" if closed else "replied to"
+        if close and not delivered:
+            delivery = "DM delivery failed, so the ticket remains open."
+        else:
+            delivery = "Reporter notified by DM." if delivered else "DM delivery failed."
         await self._respond(target, f"Ticket **{ticket_id}** {action}. {delivery}")
+
+    @app_commands.command(name="admin", description="Owner only: send an application-wide fix request to the repair queue.")
+    @app_commands.describe(request="Describe the fix or information you want the repair monitor to investigate.")
+    @app_commands.allowed_installs(guilds=True, users=True)
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    async def admin_slash(self, interaction: discord.Interaction, request: str):
+        await interaction.response.defer(ephemeral=True)
+        if not await self._is_owner(interaction.user):
+            await self._respond(interaction, "This command is only for the bot owner. Use /ticket to report a problem.")
+            return
+        request=request.strip()
+        if request.casefold() in {'mirror', 'mirror off'}:
+            from services.panel_diagnostics import watchers, SETTING
+            key = (interaction.guild_id, interaction.channel_id)
+            if not interaction.guild_id:
+                await self._respond(interaction, 'Open the mirror in the player’s server channel.')
+                return
+            if request.casefold() == 'mirror off':
+                watchers.pop(key, None)
+                await self._respond(interaction, 'Private mirror stopped for this channel.')
+                return
+            if self.bot.db.get_setting('application', SETTING) == 'off':
+                await self._respond(interaction, 'Enable server diagnostics with /admin request:buttons on first.')
+                return
+            await interaction.edit_original_response(content='Private mirror ready. Waiting for a player to open or use their sheet in this channel.')
+            watchers[key] = interaction
+            return
+        if request.casefold() == 'characters':
+            guild = interaction.guild
+            if not guild:
+                await self._respond(interaction, 'Run this in the server whose characters you want to inspect.')
+                return
+            from cogs.ui.channel_roll_trial import ChannelRollTrial, MovingCharacterView
+            import io
+            db = self.bot.db
+            roster = {(str(c['user_id']), c['name']) for c in db.list_server_characters(guild.id)}
+            targets = {str(c.id) for c in [*guild.channels, *guild.threads]} | {str(interaction.channel_id)}
+            with db._get_connection() as conn:
+                roster.update((uid, name) for uid, name, target in conn.execute(
+                    'SELECT user_id, character_name, target_id FROM character_bindings') if target in targets)
+            trial = ChannelRollTrial(self.bot, guild.id, interaction.channel_id)
+            trial.public = False
+            lines = []
+            for uid, name in sorted(roster, key=lambda pair: (pair[1].casefold(), pair[0])):
+                char = db.get_character(uid, name)
+                if not char:
+                    continue
+                lines.append(f"\n{name} · player <@{uid}> · {char.get('class','')} · level {char.get('level','?')} · HP {char.get('hp','?')} · AC {char.get('ac','?')}")
+                for section in ('combat', 'skills', 'powers'):
+                    view = MovingCharacterView(trial, int(uid), name, section=section)
+                    if section != 'powers' or view.bear_key:
+                        actions = [f'{label}: {expr}' if expr is not None else f'{label} (enter sheet bonus or use effect)' for label, expr in view.actions]
+                        lines.append(section.title() + ' — ' + (' | '.join(actions) or 'No saved actions'))
+                    view.stop()
+            report = '\n'.join(lines) or 'No characters have been registered or bound in this server yet.'
+            kwargs = dict(ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+            if len(report) > 1900:
+                await interaction.followup.send('Server characters and their available actions', file=discord.File(io.BytesIO(report.encode()), filename='server-characters-and-actions.txt'), **kwargs)
+            else:
+                await interaction.followup.send(report, **kwargs)
+            return
+        if request.lower() in {'buttons', 'buttons off', 'buttons on'}:
+            from services.panel_diagnostics import SETTING, events, failures
+            mode = request.lower()
+            if mode != 'buttons':
+                self.bot.db.set_setting('application', SETTING, mode.split()[-1])
+                if mode == 'buttons off':
+                    events.clear()
+                    from services.panel_diagnostics import watchers
+                    watchers.clear()
+            enabled = self.bot.db.get_setting('application', SETTING) != 'off'
+            report = 'Server button diagnostics ' + ('on' if enabled else 'off')
+            for entry in [*reversed(failures(self.bot, interaction.guild_id)), *reversed(events)]:
+                if len(report) + len(entry) > 1950:
+                    break
+                report += '\n\n' + entry
+            await interaction.followup.send(report, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+            return
+        if not 5<=len(request)<=1000:
+            await self._respond(interaction, "Describe your request in 5–1000 characters.")
+            return
+        details=f"Owner admin request. Scope: application-wide. Bot ready: {self.bot.is_ready()}. Request: {request}"
+        await self._submit(interaction, details, command="Admin / application-wide request")
 
     @app_commands.command(name="ticket", description="Open or follow up on a support ticket.")
     @app_commands.describe(

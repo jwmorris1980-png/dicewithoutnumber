@@ -3,7 +3,7 @@
         "swn": {
             "title": "🚀 숫자 없는 별 - 빠른 시작",
             "step1_title": "1단계: 캐릭터 생성",
-            "step1_desc": "임의의 캐릭터에 `/swn`을 사용하거나 통계를 굴리려면 `/threshold_wizard`를 사용하세요.\n`/importsheet`를 사용하여 **[characterswithoutnumber.app](https://characterswithoutnumber.app)** 또는 Sectors Without Number에서 가져옵니다.",
+            "step1_desc": "임의의 캐릭터에 `/swnc`을 사용하거나 통계를 굴리려면 `/threshold_wizard`를 사용하세요.\n`/importsheet`를 사용하여 **[characterswithoutnumber.app](https://characterswithoutnumber.app)** 또는 Sectors Without Number에서 가져옵니다.",
             "step2_title": "2단계: 핵심 메커니즘",
             "step2_desc": "• **스킬 검사**: `2d6 + 스킬 + 속성`을 굴립니다. 높을수록 좋습니다.\n• **전투**: `1d20 + 공격 보너스 + 속성`을 굴립니다. AC를 만나거나 이길 수 있습니다.\n• **저장**: `1d20`을 굴립니다. 저장 목표와 같거나 높습니다.",
             "step3_title": "3단계: 봇 명령",
@@ -39,11 +39,11 @@
     },
     "help": {
         "title": "🎲 Number Bot 도움 없이",
-        "description": "환영! 이 봇은 주사위 굴리기, 장비 점검, 캐릭터 시트 관리를 도와줍니다.\n🌐 **봇 정보:** [dicewithoutnumber.duckdns.org](http://147.182.248.196:8080)\n🛠️ **호환 가능 제품:** [characterswithoutnumber.app](https://characterswithoutnumber.app)\n\n**새로운가요? 빠른 가이드를 보려면 `/swnhelp`, `/wwnhelp` 또는 `/cwnhelp`를 입력하세요!**\n**언어 변경:** `/언어 lang:[EN|FR|ES|DE|PT|SV]`\n**모든 명령은 `/`(슬래시) 및 `!`(접두사)와 함께 작동합니다!**",
+        "description": "환영! 이 봇은 주사위 굴리기, 장비 점검, 캐릭터 시트 관리를 도와줍니다.\n🌐 **봇 정보:** [dicewithoutnumber.duckdns.org](http://147.182.248.196:8080)\n🛠️ **호환 가능 제품:** [characterswithoutnumber.app](https://characterswithoutnumber.app)\n\n**새로운가요? 빠른 가이드를 보려면 `/starthere system:SWN`, `/starthere system:WWN` 또는 `/starthere system:CWN`를 입력하세요!**\n**언어 변경:** `/언어 lang:[EN|FR|ES|DE|PT|SV]`\n**모든 명령은 `/`(슬래시) 및 `!`(접두사)와 함께 작동합니다!**",
         "char_imports_title": "1a. 캐릭터 임포트",
         "char_imports_body": "**`/가져오기시트` | `!importsheet` <url>**\nGoogle 시트(SWN, WWN 또는 CWN)를 연결하세요. 통계를 로드하고 동기화를 활성화합니다!\n\n**`/importjson` | `!importjson` <url>**\n원시 JSON URL에서 가져옵니다(*숫자 없이 문자를 동기화하는 가장 빠른 방법*).\n\n**`/업데이트` | `!업데이트`**\n저장된 소스 URL에서 활성 캐릭터 통계를 즉시 새로 고칩니다.\n\n**`/링크` | `!link` <URL>**\n간편한 동기화를 위해 캐릭터를 영구 URL(JSON 또는 Google 시트)에 연결하세요.\n\n**JSON 파일 업로드**\n`.json` 내보내기 파일을 채팅에 끌어서 놓기만 하면 됩니다. 봇이 자동으로 처리해줍니다!\n\n**`/시트` | `!시트` | `/sc` | `/sf`**\n당신의 캐릭터를 확인해보세요. **`/sc`**는 전투 보기, **`/sf`**는 전체 보기입니다.",
         "char_mgmt_title": "1b. 캐릭터 관리",
-        "char_mgmt_body": "**`/switchchar` | `!switchchar` <이름>**\n가져온 캐릭터를 교환하세요.\n\n**`/초상화` | `!portrait` [url]**\n캐릭터의 이미지를 설정하세요. 파일을 첨부하거나 URL을 붙여넣으세요. `/sheet`에 썸네일로 표시됩니다!\n\n**`/바인드` | `/바인딩 해제`**\n🎭 현재 채널에 캐릭터를 연결하세요. 봇은 각 게임에서 어떤 영웅을 플레이하는지 기억합니다!\n\n**`/awardxp` | `!awardxp` <금액>**\n활동 중인 캐릭터에게 XP를 수여하세요.\n\n**`/swn`, `/wwn`, `/cwn`**\n해당 시스템에 대해 무작위 레벨 1 캐릭터를 즉시 생성합니다.\n\n**`/임계값` | `/임계값_마법사`**\n3d6 속성을 순서대로 굴리거나 대화형 마법사를 사용하세요!\n\n**`/swnhelp` | `/wwnhelp` | `/cwnhelp`**\n선택한 시스템(SWN, WWN 또는 CWN)에 대한 빠른 시작 가이드!",
+        "char_mgmt_body": "**`/switchchar` | `!switchchar` <이름>**\n가져온 캐릭터를 교환하세요.\n\n**`/초상화` | `!portrait` [url]**\n캐릭터의 이미지를 설정하세요. 파일을 첨부하거나 URL을 붙여넣으세요. `/sheet`에 썸네일로 표시됩니다!\n\n**`/바인드` | `/바인딩 해제`**\n🎭 현재 채널에 캐릭터를 연결하세요. 봇은 각 게임에서 어떤 영웅을 플레이하는지 기억합니다!\n\n**`/awardxp` | `!awardxp` <금액>**\n활동 중인 캐릭터에게 XP를 수여하세요.\n\n**`/swnc`, `/wwn`, `/cwn`**\n해당 시스템에 대해 무작위 레벨 1 캐릭터를 즉시 생성합니다.\n\n**`/임계값` | `/임계값_마법사`**\n3d6 속성을 순서대로 굴리거나 대화형 마법사를 사용하세요!\n\n**`/starthere system:SWN` | `/starthere system:WWN` | `/starthere system:CWN`**\n선택한 시스템(SWN, WWN 또는 CWN)에 대한 빠른 시작 가이드!",
         "rolling_title": "2. 롤링 및 전투",
         "rolling_body": "**`/공격` | `!공격` [무기]**\n1d20 공격을 굴립니다. 시트에서 수정자를 자동으로 추가합니다!\n\n**`/gmroll` | `!gmroll`**\n숨겨진 롤(비공개/임시)이므로 본인만 결과를 볼 수 있습니다.\n\n**`/스킬` | `!skill` [스킬_이름]**\n2d6 스킬 체크를 굴립니다. (예: `!notice`, `!skill 주의 dexterity`).\n\n**`/롤` | `!roll` <표현식> [주석]**\n복잡한 롤 지원: `1d20+1d4+5`, `2d6-1d4`, `4d6kh3`!\n↳ *다중수:* 굴림을 반복하려면 `3x 1d20+5` 또는 `3#2d6`을 사용하세요!\n↳ *이모지 및 콤보:* 여러 항목을 동시에 사용하려면 쉼표를 사용하세요! (예: `!roll ⚔️ 1d20+5, nic 1d8+2`)\n\n**`/멀티롤` | `!multiroll` <금액> <표현식>**\n별도의 세부선으로 동일한 표현식을 여러 번 굴립니다.",
         "tools_title": "3. 참고자료 및 도구",

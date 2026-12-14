@@ -11,9 +11,10 @@ Commands work with `/`, `!`, or no prefix when the bot is installed in the serve
 ## 1. Character Management
 | Command | Description |
 |---------|-------------|
-| Paste a Google Sheet link or attach a sheet file | Automatically import, activate, bind, and register the character for Game Master Mode. No command is required. |
-| `/importsheet <url>` | Optional manual import from Google Sheets. You can also attach a `.csv`, `.txt`, or `.json` file. |
+| `/import <url>` or `!import <url>` | Import a Google Sheet or attached sheet file. Pasted links and attachments are never imported automatically. |
+| `/importsheet <url>` | Compatibility alias for `/import`. Use the optional `name` field when importing multiple sheets with the same in-sheet name. |
 | `/importjson <url>` | Import from raw JSON (characterswithoutnumber.app). You can also attach a `.json` file. |
+| `/characterswithoutnumber` or `!charbuilder` | Open the SWN, CWN, or WWN builder, then export JSON and import it into DICE. |
 | `/update` | Sync your active character with its stored source URL |
 | `/link <url>` | Connect a character to a persistent sheet URL for syncing |
 | `/threshold_wizard` | Interactive character creation |
