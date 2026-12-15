@@ -25,10 +25,10 @@ REST_SY = OUT_H * 0.50                   # where dice come to rest on screen (th
 PHI = (1 + 5 ** 0.5) / 2
 
 SECTION = {                              # die colour (RGB 0-1), label colour
-    'hit': ((0.22, 0.32, 0.95), (150, 165, 255)),
-    'damage': ((0.86, 0.20, 0.17), (255, 140, 120)),
-    'healing': ((0.12, 0.70, 0.40), (120, 230, 160)),
-    'roll': ((0.52, 0.30, 0.92), (195, 165, 255)),
+    'hit': ((0.10, 0.20, 0.78), (150, 165, 255)),
+    'damage': ((0.78, 0.07, 0.06), (255, 140, 120)),
+    'healing': ((0.05, 0.55, 0.28), (120, 230, 160)),
+    'roll': ((0.40, 0.16, 0.78), (195, 165, 255)),
 }
 GOLD = (0.98, 0.70, 0.16)
 RED = (0.85, 0.08, 0.12)
@@ -231,7 +231,7 @@ def die_sprite(die):
         edge = np.clip(1 - (tt - second[idx]) * 7 / scale, 0, 1) ** 2      # near an edge: bevel shine
         view = -p / np.linalg.norm(p, axis=1, keepdims=True)
         base = np.asarray(die['colour'], np.float32)
-        light = np.full(len(idx), 0.16, np.float32)
+        light = np.full(len(idx), 0.12, np.float32)
         spec = np.zeros(len(idx), np.float32)
         for lpos, strength, shine, power in ((KEY_LIGHT, 0.95, 0.55, 90), (FILL_LIGHT, 0.35, 0.25, 40),
                                              (RIM_LIGHT, 0.0, 0.7, 12)):
@@ -265,7 +265,8 @@ def die_sprite(die):
             ink[sel] = vals
         ink_rgb = np.asarray(die['ink'], np.float32)
         colour = colour * (1 - ink[:, None]) + (ink_rgb[None, :] * (0.45 + 0.65 * light[:, None])) * ink[:, None]
-        colour += spec[:, None] * 0.9 + fresnel[:, None] * 0.22 * (base[None, :] + 0.4)
+        colour += base[None, :] * (0.30 * (1 - facing) ** 1.5)[:, None]          # light glowing through the resin
+        colour += spec[:, None] * 1.05 + fresnel[:, None] * 0.16 * (base[None, :] + 0.5)
         colour = colour * (1 - edge[:, None] * 0.6) + edge[:, None] * (base[None, :] * 0.45 + 0.5)
         rgba[idx, :3] = np.clip(colour, 0, 1) ** (1 / 1.08)
         rgba[idx, 3] = die.get('opacity', 1.0)
@@ -275,13 +276,96 @@ def die_sprite(die):
 
 
 # ---------------------------------------------------------------- background and effects
+# The dice tray, in output pixels: green felt floor, the inner faces of its wooden walls, the rim on top
+# of the walls, and the table beyond. Seen from the front and above, so the far side is narrower.
+FELT = [(92, 70), (640, 60), (700, 320), (22, 326)]
+WALL_TOP = [(74, 36), (660, 26), (722, 322), (0, 328)]
+RIM_OUT = [(48, 10), (688, 0), (752, 350), (-30, 356)]
+SHADOW_RGB = (2, 9, 5)
+
+
+def _noise(rng, shape, blur):
+    img = Image.fromarray(np.clip(rng.normal(128, 50, shape), 0, 255).astype(np.uint8))
+    if blur:
+        img = img.filter(ImageFilter.GaussianBlur(blur))
+    a = np.asarray(img, np.float32) / 255 - 0.5
+    return a / (np.abs(a).max() + 1e-6) * 0.5
+
+
+def _wood(rng, w, h, vertical=False):
+    """Warm wood with wavy grain (float RGB 0-1)."""
+    if vertical:
+        return np.transpose(_wood(rng, h, w), (1, 0, 2))
+    ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
+    warp = _noise(rng, (h, w), 40) * 30 + _noise(rng, (h, w), 8) * 3
+    grain = 0.5 + 0.5 * np.sin((ys + warp) * 0.45 + xs * 0.004)
+    rings = 0.5 + 0.5 * np.sin((ys + warp * 2.2) * 0.07)
+    fine = _noise(rng, (h, w), 0.7) * 0.6
+    tone = np.clip(0.45 * grain ** 3 + 0.35 * rings + fine * 0.5 + 0.2, 0, 1)
+    dark, light = np.array([0.13, 0.065, 0.03]), np.array([0.42, 0.22, 0.10])
+    return dark + (light - dark) * tone[..., None]
+
+
+def _felt(rng, w, h):
+    base = np.array([0.065, 0.235, 0.15])
+    fibres = _noise(rng, (h, w), 0.5) * 0.36 + _noise(rng, (h, w), 1.3) * 0.16
+    mottle = _noise(rng, (h, w), 30) * 0.16
+    return base * (1 + fibres + mottle)[..., None]
+
+
+def _poly_mask(points, scale, size):
+    mask = Image.new('L', size, 0)
+    ImageDraw.Draw(mask).polygon([(x * scale, y * scale) for x, y in points], fill=255)
+    return np.asarray(mask, np.float32) / 255
+
+
 @lru_cache(maxsize=2)
 def _table():
-    ys, xs = np.mgrid[0:OUT_H, 0:OUT_W].astype(np.float32)
-    spot = np.exp(-(((xs - OUT_W / 2) / (OUT_W * 0.55)) ** 2 + ((ys - OUT_H * 0.60) / (OUT_H * 0.70)) ** 2))
-    base = np.stack([0.030 + 0.11 * spot, 0.034 + 0.10 * spot, 0.070 + 0.17 * spot], axis=-1)
-    vignette = 1 - 0.5 * (((xs - OUT_W / 2) / (OUT_W / 2)) ** 2 * 0.5 + ((ys - OUT_H / 2) / (OUT_H / 2)) ** 2 * 0.6)
-    return Image.fromarray((np.clip(base * vignette[..., None], 0, 1) * 255).astype(np.uint8))
+    """The felt dice tray, lamp-lit from the upper left, with a camera's soft focus at the far and near edges."""
+    s = 2
+    w, h = OUT_W * s, OUT_H * s
+    rng = np.random.default_rng(11)
+    img = _wood(rng, w, h) * 0.45                                       # table beyond the tray: darker
+    rim_h, rim_v = _wood(rng, w, h), _wood(rng, w, h, vertical=True)
+    rim = _poly_mask(RIM_OUT, s, (w, h))
+    sides = np.maximum(_poly_mask([RIM_OUT[0], WALL_TOP[0], WALL_TOP[3], RIM_OUT[3]], s, (w, h)),
+                       _poly_mask([WALL_TOP[1], RIM_OUT[1], RIM_OUT[2], WALL_TOP[2]], s, (w, h)))
+    rim_wood = rim_h * (1 - sides[..., None]) + rim_v * sides[..., None]
+    img = img * (1 - rim[..., None]) + rim_wood * 1.05 * rim[..., None]
+    f, t = FELT, WALL_TOP
+    walls = (([t[0], t[1], f[1], f[0]], 0.70, False),                  # far wall, facing us
+             ([t[0], f[0], f[3], t[3]], 0.38, True),                    # left wall, in its own shadow
+             ([f[1], t[1], t[2], f[2]], 0.95, True),                    # right wall, catching the lamp
+             ([f[3], f[2], t[2], t[3]], 0.55, False))
+    for points, shade, vertical in walls:
+        m = _poly_mask(points, s, (w, h))[..., None]
+        img = img * (1 - m) + (rim_v if vertical else rim_h) * shade * m
+    felt_mask = _poly_mask(FELT, s, (w, h))
+    felt = _felt(rng, w, h)
+    # Walls shade the felt along its edges, most on the left and far sides (the lamp is up and to the left).
+    shifted = Image.fromarray((felt_mask * 255).astype(np.uint8)).transform(
+        (w, h), Image.AFFINE, (1, 0, -18 * s, 0, 1, -14 * s))
+    near_wall = np.asarray(shifted.filter(ImageFilter.GaussianBlur(16 * s)), np.float32) / 255
+    contact = np.asarray(Image.fromarray((felt_mask * 255).astype(np.uint8)).filter(
+        ImageFilter.GaussianBlur(4 * s)), np.float32) / 255
+    felt = felt * (0.35 + 0.65 * near_wall * contact)[..., None]
+    img = img * (1 - felt_mask[..., None]) + felt * felt_mask[..., None]
+    # Bevelled edges: a highlight along the inner lip of the rim, a dark line at its outer edge.
+    draw_hi = Image.new('L', (w, h), 0)
+    d = ImageDraw.Draw(draw_hi)
+    d.line([(x * s, y * s) for x, y in WALL_TOP + WALL_TOP[:1]], fill=150, width=2 * s)
+    hi = np.asarray(draw_hi.filter(ImageFilter.GaussianBlur(1.2 * s)), np.float32)[..., None] / 255
+    img = img + hi * np.array([0.35, 0.24, 0.14])
+    # Lamp light: warm pool on the tray, falling off into the corners.
+    ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
+    pool = np.exp(-(((xs - w * 0.42) / (w * 0.50)) ** 2 + ((ys - h * 0.48) / (h * 0.62)) ** 2))
+    img = img * (0.30 + 1.05 * pool)[..., None] * np.array([1.08, 1.0, 0.86])
+    out = Image.fromarray((np.clip(img, 0, 1) ** (1 / 1.05) * 255).astype(np.uint8))
+    # Shallow depth of field: the far wall and the nearest edge go soft.
+    blurred = np.asarray(out.filter(ImageFilter.GaussianBlur(2.6 * s)), np.float32)
+    focus = np.clip((np.abs(ys - h * 0.55) - h * 0.24) / (h * 0.22), 0, 1)[..., None]
+    out = np.asarray(out, np.float32) * (1 - focus) + blurred * focus
+    return Image.fromarray(out.astype(np.uint8)).resize((OUT_W, OUT_H), Image.LANCZOS)
 
 
 @lru_cache(maxsize=64)
@@ -375,13 +459,12 @@ def _plan(parts, rng):
             elif kept and mood == 'fumble':
                 die_colour = RED
             delay = 0.12 * k + 0.05 * i
-            from_left = k * 2 < n - 1 or (n == 1 and rng.random() < 0.6)
-            start_x = target_x + (-1 if from_left else 1) * rng.uniform(9, 13)
+            start_x = target_x + rng.uniform(-3.5, 3.5)
             dice.append({
                 'geo': geo, 'labels': labels, 'colour': die_colour, 'ink': ink,
                 'glyph_scale': 1.15 if geo_kind in (4, 8, 20) else 1.0,
                 'scale': scale, 'kept': kept, 'mood': mood if kept else 'normal', 'section': k,
-                'start': np.array([start_x, rest_y - rng.uniform(7, 9), Z0 + rng.uniform(-2, 2)]),
+                'start': np.array([start_x, rest_y - rng.uniform(11, 13), Z0 + rng.uniform(1, 4)]),
                 'target': np.array([target_x, rest_y, Z0]),
                 'delay': delay, 'land': min(0.9, 0.66 + delay),
                 'axis': np.array([rng.uniform(-1, 1), rng.uniform(-1, 1), rng.uniform(-1, 1)]),
@@ -480,21 +563,21 @@ def roll_scene_3d(parts, title='', seed=None):
             visible.append((i, die, settled))
             # contact shadow on the table, smaller and fainter while the die is in the air
             height = max(0.0, die['target'][1] - die['pos'][1])
-            sx = CX + FOCAL * die['pos'][0] / die['pos'][2]
-            sy = REST_SY + die['scale'] * PX_PER_UNIT * 0.85
+            sx = CX + FOCAL * die['pos'][0] / die['pos'][2] + die['scale'] * PX_PER_UNIT * (0.22 + 0.15 * height)
+            sy = REST_SY + die['scale'] * PX_PER_UNIT * 0.62
             rx = int(die['scale'] * PX_PER_UNIT * (0.95 + 0.12 * height))
-            ry = max(3, int(rx * 0.26))
+            ry = max(3, int(rx * 0.34))
             mask = _shadow_mask(rx, ry)
-            strength = int(185 / (1 + 0.55 * height))
+            strength = int(215 / (1 + 0.5 * height))
             mask = Image.eval(mask, lambda v, s=strength: v * s // 255)
-            frame.paste((4, 4, 8), (int(sx - mask.width / 2), int(sy - mask.height / 2)), mask)
+            frame.paste(SHADOW_RGB, (int(sx - mask.width / 2), int(sy - mask.height / 2)), mask)
             if i not in landed and t >= die['land']:
                 landed.add(i)
                 hot = die['mood'] == 'crit'
                 colour = (1.0, 0.78, 0.3) if hot else (1.0, 0.35, 0.3) if die['mood'] == 'fumble' else \
                     tuple(min(1.0, c * 0.5 + 0.5) for c in die['colour'])
                 bx = CX + FOCAL * die['target'][0] / die['target'][2]
-                for _ in range(36 if hot else 14):
+                for _ in range(36 if hot else 0):
                     ang = rng.uniform(math.pi * 1.05, math.pi * 1.95)
                     speed = rng.uniform(3, 11 if hot else 7)
                     sparks.append([bx + rng.uniform(-30, 30), sy - 4, math.cos(ang) * speed,
@@ -504,7 +587,7 @@ def roll_scene_3d(parts, title='', seed=None):
         for s in sections:                          # crit / natural 1: light burst behind the section
             if s['mood'] != 'normal' and t >= s['land']:
                 age = (t - s['land']) * throw_frames
-                pulse = 0.9 * math.exp(-age / 6) + 0.38
+                pulse = 0.55 * math.exp(-age / 4)
                 colour = (1.0, 0.70, 0.18) if s['mood'] == 'crit' else (0.95, 0.12, 0.12)
                 _add(frame, _glow(int(min(s['width'] * 0.48, 170)), colour), s['centre'], REST_SY, pulse)
         for i, die, settled in sorted(visible, key=lambda v: -v[1]['pos'][2]):
@@ -540,25 +623,22 @@ def _text(draw, x, y, text, font, fill, stroke=3):
 def _overlay(frame, sections, title, t, throw_frames, big, mid, small):
     draw = ImageDraw.Draw(frame, 'RGBA')
     if title:
-        _text(draw, OUT_W / 2, 18, title.upper()[:40], mid, (236, 238, 246), 3)
+        _text(draw, OUT_W / 2, 18, title.upper()[:40], mid, (245, 226, 190), 3)
     for k, s in enumerate(sections):
         cx = s['centre']
-        if k:
-            x = s['centre'] - s['width'] / 2
-            draw.line([(x, 44), (x, OUT_H - 16)], fill=(255, 255, 255, 26), width=1)
         cap = s['caption']
         box = draw.textbbox((0, 0), cap, font=mid)
         w = box[2] - box[0] + 26
         colour = s['label_colour']
-        draw.rounded_rectangle([cx - w / 2, 38, cx + w / 2, 66], radius=14, fill=colour + (40,),
-                               outline=colour + (150,), width=2)
+        draw.rounded_rectangle([cx - w / 2, 38, cx + w / 2, 66], radius=14, fill=(10, 8, 6, 150),
+                               outline=colour + (170,), width=2)
         _text(draw, cx, 52, cap, mid, colour, 2)
         if t >= s['land']:
             age = (t - s['land']) * throw_frames
             pop = 1 + 0.55 * math.exp(-age / 2.2)
             ink = {'crit': (255, 205, 80), 'fumble': (255, 90, 95)}.get(s['mood'], (245, 247, 255))
             _text(draw, cx, OUT_H - 52, str(s['total']), _font(int(big.size * pop)), ink, 5)
-            _text(draw, cx, OUT_H - 14, s['dice_text'], small, (165, 170, 190), 2)
+            _text(draw, cx, OUT_H - 14, s['dice_text'], small, (225, 205, 170), 2)
             if s['mood'] != 'normal':
                 banner = 'CRITICAL HIT!' if s['mood'] == 'crit' else 'NATURAL 1'
                 _text(draw, cx, 86, banner, _font(int(24 * (1 + 0.3 * math.exp(-age / 3)))), ink, 4)
@@ -566,21 +646,21 @@ def _overlay(frame, sections, title, t, throw_frames, big, mid, small):
 
 @lru_cache(maxsize=2)
 def _table_indexed():
-    """The table, smoothly dithered once into its own 72 colours (palette slots 0-71)."""
-    bg_pal = _table().quantize(colors=72, method=Image.Quantize.MEDIANCUT)
+    """The tray, smoothly dithered once into its own 104 colours (palette slots 0-103)."""
+    bg_pal = _table().quantize(colors=104, method=Image.Quantize.MEDIANCUT)
     indexed = _table().quantize(palette=bg_pal, dither=Image.Dither.FLOYDSTEINBERG)
-    return np.asarray(indexed), bg_pal.getpalette()[:72 * 3]
+    return np.asarray(indexed), bg_pal.getpalette()[:104 * 3]
 
 
 def _encode(frames, durations):
-    """GIF with one shared palette: 72 colours for the table (dithered once, so it stays smooth and
-    identical in every frame) and 183 for the dice, text and light, from the busiest frames."""
+    """GIF with one shared palette: 104 colours for the tray (dithered once, so it stays smooth and
+    identical in every frame) and 151 for the dice, text and light, from the busiest frames."""
     bg_index, bg_colours = _table_indexed()
     table = np.asarray(_table())
     sample = Image.new('RGB', (OUT_W, OUT_H * 3))
     for i, fr in enumerate((frames[len(frames) // 3], frames[len(frames) * 2 // 3], frames[-1])):
         sample.paste(fr, (0, OUT_H * i))
-    fg = sample.quantize(colors=183, method=Image.Quantize.MEDIANCUT).getpalette()[:183 * 3]
+    fg = sample.quantize(colors=151, method=Image.Quantize.MEDIANCUT).getpalette()[:151 * 3]
     palette = Image.new('P', (1, 1))
     palette.putpalette(bg_colours + fg + [0, 0, 0] * (256 - 255))
     out_frames = []
