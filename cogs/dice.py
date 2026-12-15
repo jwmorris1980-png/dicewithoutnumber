@@ -408,7 +408,12 @@ class DiceCog(commands.Cog):
                 else:
                     # To hit and damage (or any parts of one roll) each get their own labelled section.
                     title = scene_title(first["label"])
-                    gif = await asyncio.to_thread(roll_scene, animation_parts, title)
+                    try:
+                        # Real 3D dice (needs numpy); the flat version is the fallback.
+                        from services.dice3d import roll_scene_3d
+                        gif = await asyncio.to_thread(roll_scene_3d, animation_parts, title)
+                    except ImportError:
+                        gif = await asyncio.to_thread(roll_scene, animation_parts, title)
                 embed = kwargs.get("embed")
                 if embed is None and final_msg and len(final_msg) <= 4096:
                     embed, final_msg = discord.Embed(description=final_msg, color=discord.Color.blurple()), None

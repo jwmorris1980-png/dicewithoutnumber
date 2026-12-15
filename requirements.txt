@@ -1,6 +1,7 @@
 discord.py
 python-dotenv
 Pillow
+numpy
 aiohttp
 paramiko
 scp

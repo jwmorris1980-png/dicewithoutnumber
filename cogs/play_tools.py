@@ -16,7 +16,8 @@ WELCOME = (
     "After a damage or healing roll, press **Apply…** and choose who it hits: "
     "attacks are checked against the NPC's AC, and save spells make the NPC roll its save.\n"
     "**GMs:** add enemies with `/tracker add`, add the party with `/tracker party`, and see everyone with `/tracker list`.\n"
-    "Save favorite rolls with `/saveroll`, and use `/ticket` if you need help."
+    "Save favorite rolls with `/saveroll`, turn the rolling dice off (or small) with `/rollanimation`, "
+    "and use `/ticket` if you need help."
 )
 
 JOIN_GUIDE = (
@@ -215,6 +216,23 @@ class PlayToolsCog(commands.Cog):
     async def rollflavor(self, interaction: discord.Interaction, enabled: bool):
         self.bot.db.set_setting(f"user:{interaction.user.id}", "roll_flavor", "on" if enabled else "off")
         await interaction.response.send_message(f"Roll flavor {'enabled' if enabled else 'disabled'} for you.", ephemeral=True)
+
+    @app_commands.command(name="rollanimation", description="Choose how your rolls look: 3D rolling dice, a small die, or text only.")
+    @app_commands.describe(style="3D dice (default), a small die in the corner, or no animation")
+    @app_commands.choices(style=[
+        app_commands.Choice(name="3D rolling dice", value="on"),
+        app_commands.Choice(name="Small die", value="small"),
+        app_commands.Choice(name="Off (text only)", value="off"),
+    ])
+    @app_commands.allowed_installs(guilds=True, users=True)
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    async def rollanimation(self, interaction: discord.Interaction, style: app_commands.Choice[str]):
+        # Read by cogs/dice.py for every roll this user makes, in any server.
+        self.bot.db.set_setting(f"user:{interaction.user.id}", "roll_animation", style.value)
+        text = {"on": "Your rolls will show 3D rolling dice.",
+                "small": "Your rolls will show a small rolling die.",
+                "off": "Dice animation is off for you; rolls show text only."}[style.value]
+        await interaction.response.send_message(text + " Change it any time with /rollanimation.", ephemeral=True)
 
     @staticmethod
     def recap_scope(interaction):
