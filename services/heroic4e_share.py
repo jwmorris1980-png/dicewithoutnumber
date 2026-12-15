@@ -1,13 +1,14 @@
 """Read public Heroic4e character shares without user credentials."""
 import asyncio
 import json
+import os
 import re
 from urllib.parse import urlsplit
 
 import aiohttp
 
 PROJECT = 'heroic4e-2cd02'
-API_KEY = 'AIzaSyAfilZiCMO6ANXKtH3kbLGTsG43eUW6aHQ'  # Heroic4e's browser API key.
+API_KEY = os.environ.get('HEROIC4E_API_KEY', '')  # Heroic4e's browser API key, set in the server env.
 
 
 def share_id(url):
@@ -126,6 +127,8 @@ def apply_cards(sheet, cards):
 
 
 async def fetch_share(url, *, known_revision=None):
+    if not API_KEY:
+        raise ValueError('Heroic4e import is not configured (HEROIC4E_API_KEY is unset).')
     ident = share_id(url)
     if not ident:
         raise ValueError('Use a public Heroic4e /c/ share link.')
