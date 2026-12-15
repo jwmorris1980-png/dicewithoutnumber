@@ -83,7 +83,11 @@ class FeaturesCog(commands.Cog):
             value = action
             self.bot.db.set_setting(target_id, f"feature:{key}", value)
         if feature == "bot" and action == "off":
-            await self._send(target, "The bot will now completely ignore you. Say `listen to me` or use `/features on bot` to return.")
+            await self._send(target, "DICE is now off for you: it won't answer your messages, sheet links or `!` commands. "
+                                     "Type `dicebot on` or use `/dicebot on` to turn it back on.")
+            return
+        if feature == "bot" and action == "on":
+            await self._send(target, "DICE is on for you again. 🎲")
             return
         await self._send(target, f"**{label}** set to **{value}** for {scope}.")
 
@@ -92,6 +96,9 @@ class FeaturesCog(commands.Cog):
         patterns = (
             (r"^(?:ignore me|stop listening to me|do not interact with me|don't interact with me)$", "bot", "off"),
             (r"^(?:listen to me|stop ignoring me|interact with me)$", "bot", "on"),
+            # "dicebot off", "!dicebot off", "turn off dice bot", "dice bot on" ...
+            (r"^[!/]?(?:turn |switch )?(?:the )?dice ?bot (on|off)$", "bot", None),
+            (r"^(?:turn|switch) (on|off) (?:the )?dice ?bot$", "bot", None),
             (r"^(?:turn|switch) (on|off) (?:the )?(?:voice commands?|no prefix commands?)$", "voice", None),
             (r"^enable (?:the )?(?:voice commands?|no prefix commands?)$", "voice", "on"),
             (r"^disable (?:the )?(?:voice commands?|no prefix commands?)$", "voice", "off"),
@@ -136,6 +143,25 @@ class FeaturesCog(commands.Cog):
     )
     async def features_slash(self, interaction: discord.Interaction, action: str = "show", feature: str = None, scope: str = "me"):
         await self._configure(interaction, action, feature, scope)
+
+    @app_commands.command(name="dicebot", description="Turn DICE off for you (it stops answering you) or back on.")
+    @app_commands.describe(state="Off: DICE ignores your messages and sheet links. On: back to normal.")
+    @app_commands.choices(state=[
+        app_commands.Choice(name="Off - ignore me", value="off"),
+        app_commands.Choice(name="On", value="on"),
+    ])
+    @app_commands.allowed_installs(guilds=True, users=True)
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    async def dicebot_slash(self, interaction: discord.Interaction, state: str):
+        await self._configure(interaction, state, "bot", "me")
+
+    @commands.command(name="dicebot", help="`!dicebot off` makes DICE ignore you; `!dicebot on` brings it back.")
+    async def dicebot_prefix(self, ctx, state: str = ""):
+        state = state.lower()
+        if state not in {"on", "off"}:
+            await ctx.send("Use `!dicebot off` to have DICE ignore you, or `!dicebot on` to turn it back on.")
+            return
+        await self._configure(ctx, state, "bot", "me")
 
     @commands.command(name="features", aliases=["feature"], help="Manage features or use `!features off bot` for personal full mute.")
     async def features_prefix(self, ctx, action: str = "show", feature: str = None, scope: str = "me"):

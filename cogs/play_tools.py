@@ -17,7 +17,8 @@ WELCOME = (
     "attacks are checked against the NPC's AC, and save spells make the NPC roll its save.\n"
     "**GMs:** add enemies with `/tracker add`, add the party with `/tracker party`, and see everyone with `/tracker list`.\n"
     "Save favorite rolls with `/saveroll`, turn the rolling dice off (or small) with `/rollanimation`, "
-    "and use `/ticket` if you need help."
+    "and use `/ticket` if you need help.\n"
+    "**Prefer another dice bot?** `/dicebot off` makes DICE ignore you; `/dicebot on` brings it back."
 )
 
 JOIN_GUIDE = (
@@ -159,6 +160,8 @@ class PlayToolsCog(commands.Cog):
         server. (This needs no Server Members intent: the join message is an ordinary channel message.)"""
         if self.bot.db.get_setting(f"guild:{message.guild.id}", "join_guide", "on") == "off":
             return
+        if self.bot.db.get_setting(f"user:{message.author.id}", "feature:bot_interactions") == "off":
+            return  # they turned DICE off for themselves (/dicebot off)
         key = f"user:{message.author.id}"
         seen = f"join_guide_{message.guild.id}"
         if self.bot.db.get_setting(key, seen, "no") == "yes":
