@@ -16,13 +16,21 @@ WELCOME = (
     "After a damage or healing roll, press **Apply…** and choose who it hits: "
     "attacks are checked against the NPC's AC, and save spells make the NPC roll its save.\n"
     "**GMs:** add enemies with `/tracker add`, add the party with `/tracker party`, and see everyone with `/tracker list`.\n"
-    "Save favorite rolls with `/saveroll`, and use `/ticket` if you need help."
+    "Save favorite rolls with `/saveroll`, turn the rolling dice off (or small) with `/rollanimation`, "
+    "type `/help` to see every command, and use `/ticket` if you need a person.\n"
+    "**Prefer another dice bot?** `/dicebot off` makes DICE ignore you; `/dicebot on` brings it back."
 )
 
 JOIN_GUIDE = (
-    "Welcome, {mention}! 🎲 To roll, type `/roll 1d20+5` (add `adv` or `dis` for advantage/disadvantage). "
-    "To play your character, paste your D&D Beyond, CharWN or Heroic4e sheet link here and press **Open panel**; "
-    "after that, `/panel` brings it back anytime."
+    "Welcome, {mention}! 🎲 Here's how to use DICE:\n"
+    "**Roll dice:** type `/roll 1d20+5` or `/roll 2d6+3`. Add `adv` or `dis` for advantage/disadvantage "
+    "(`/roll 1d20+5 adv`). Press **Roll Again** to repeat a roll.\n"
+    "**Play your character:** paste your D&D Beyond, CharWN or Heroic4e sheet link here and press **Open panel**. "
+    "Click attacks, skills, saves and spells on the panel to roll them. `/panel` brings it back anytime.\n"
+    "**Need help?** `/help` shows every command, and `/ticket` reaches a person.\n"
+    "**Don't like the rolling dice?** `/rollanimation` makes them small or turns them off.\n"
+    "**Don't want to use DICE?** `/dicebot off` makes it ignore you (or type `dicebot off`). "
+    "`/dicebot on` brings it back."
 )
 
 
@@ -158,6 +166,8 @@ class PlayToolsCog(commands.Cog):
         server. (This needs no Server Members intent: the join message is an ordinary channel message.)"""
         if self.bot.db.get_setting(f"guild:{message.guild.id}", "join_guide", "on") == "off":
             return
+        if self.bot.db.get_setting(f"user:{message.author.id}", "feature:bot_interactions") == "off":
+            return  # they turned DICE off for themselves (/dicebot off)
         key = f"user:{message.author.id}"
         seen = f"join_guide_{message.guild.id}"
         if self.bot.db.get_setting(key, seen, "no") == "yes":
@@ -215,6 +225,23 @@ class PlayToolsCog(commands.Cog):
     async def rollflavor(self, interaction: discord.Interaction, enabled: bool):
         self.bot.db.set_setting(f"user:{interaction.user.id}", "roll_flavor", "on" if enabled else "off")
         await interaction.response.send_message(f"Roll flavor {'enabled' if enabled else 'disabled'} for you.", ephemeral=True)
+
+    @app_commands.command(name="rollanimation", description="Choose how your rolls look: 3D rolling dice, a small die, or text only.")
+    @app_commands.describe(style="3D dice (default), a small die in the corner, or no animation")
+    @app_commands.choices(style=[
+        app_commands.Choice(name="3D rolling dice", value="on"),
+        app_commands.Choice(name="Small die", value="small"),
+        app_commands.Choice(name="Off (text only)", value="off"),
+    ])
+    @app_commands.allowed_installs(guilds=True, users=True)
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    async def rollanimation(self, interaction: discord.Interaction, style: app_commands.Choice[str]):
+        # Read by cogs/dice.py for every roll this user makes, in any server.
+        self.bot.db.set_setting(f"user:{interaction.user.id}", "roll_animation", style.value)
+        text = {"on": "Your rolls will show 3D rolling dice.",
+                "small": "Your rolls will show a small rolling die.",
+                "off": "Dice animation is off for you; rolls show text only."}[style.value]
+        await interaction.response.send_message(text + " Change it any time with /rollanimation.", ephemeral=True)
 
     @staticmethod
     def recap_scope(interaction):
